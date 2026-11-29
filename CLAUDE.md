@@ -1,14 +1,14 @@
 # StreamDownloader（streamdl）專案說明
 
-給 Claude Code 與接手開發者的工作階段交接文件。最後更新：2026-11-20。
+給 Claude Code 與接手開發者的工作階段交接文件。最後更新：2026-11-30。
 **一律以繁體中文回覆使用者。**
 
 ## 專案概要
 
 - HLS（m3u8）/ DASH（mpd）串流下載器：直播監控、斷點續傳、回溯較早片段、AES-128 / CENC 解密、ffmpeg 合併。
-- 網站適配器：ZAN-LIVE、SINGULAR LIVE、Twitter（X）Space；沒有適配器時以「直接網址」或「瀏覽器監控」處理。
+- 網站適配器：ZAN-LIVE、SINGULAR LIVE、zaiko、Twitter（X）Space；沒有適配器時以「直接網址」或「瀏覽器監控」處理。
 - 形式：CLI（`streamdl` / `python -m streamdl`）、Windows exe（內嵌 ffmpeg）、Python 套件（`streamdl.download()`）。
-- Repo：`github.com/mm10079/StreamDownloader`（私有）。目前版本 **0.5.3**（`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取）。
+- Repo：`github.com/mm10079/StreamDownloader`（私有）。目前版本 **0.5.4**（`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取）。
 - 舊版專案（僅供參考，不再開發）：`M:\自製資料\開發中\專案進行中\m3u8下載器`。
 
 ## 新設備環境設定
@@ -42,7 +42,7 @@ utils/          console（Rich）、log（訊息 / 詢問）、reporters（loggi
 詳細設計見 `docs/架構設計.md`；使用說明見 `README.md`。
 
 ### 提取器比對順序
-1. 網站專用（priority 10）：`singular-live`、`twitter-space`、`zan-live`
+1. 網站專用（priority 10）：`singular-live`、`twitter-space`、`zan-live`、`zaiko`
 2. `direct`（1000）：網址含 `.m3u8` / `.mpd` / 媒體副檔名
 3. `browser`（2000）：開瀏覽器，監聽頁面發出的 m3u8 / mpd 請求並詢問是否下載；進入支援的網站頁面時交給該網站的提取器
 
@@ -52,6 +52,7 @@ utils/          console（Rich）、log（訊息 / 詢問）、reporters（loggi
 - **ZAN-LIVE**：每個視角各自登入、各開一個瀏覽器，**由瀏覽器進入直播間後**才讀取 cookies 與串流網址；httpx 從不讀取直播間頁面（進出直播間會改變伺服器端播放狀態，下載會被踢）。下載期間每 10 秒從瀏覽器同步 cookies。
 - **SINGULAR LIVE**：只處理已購買票券（`/api/mypage/available-tickets`）；直播已結束改下載關聯存檔；日本 IP 限定時提示開 VPN；登入頁有 Cloudflare Turnstile，按鈕可點擊後才點（等待使用者的瀏覽器自然通過或手動勾選）；ULIZA 播放器參數只對已購票券讀取。
 - **Twitter Space**：片段位於 master playlist 的路徑下（以 media playlist 路徑解析會 HTTP 400），HLS 的替代路徑探測會同時嘗試兩者；資料夾 `{播出日期} - Twitter Space #{標題}`，日期取自 `EXT-X-PROGRAM-DATE-TIME`。
+- **zaiko**：Inertia.js 網站，活動資料在 `<script data-page="app">` 的 `props.event`；user / viewer 為 deferredProps，以 partial reload（`X-Inertia-Partial-Data: user,viewer`）在瀏覽器內讀取來判斷登入。登入頁 `{子網域}.zaiko.io/login` 有 Cloudflare 驗證：只在 `cf-turnstile-response` 有值（驗證自然通過或使用者勾選）後才送出。直播間網址為 `zaiko.io/event/{活動}/stream/{票券}/{場次}`（名稱取自活動資料 `event.name` / `streams[].name` 或票券資訊；讀不到時才改用直播間的 `<title>`（去掉「| ZAIKO LIVE」）與 `h1[data-testid=stream-title]`）：活動頁由 `streams[].ticket_ids` 組出，電子票券頁（`account/eticket/…`）由 `<eticket :ticket-details>` 找出（含開始時間）。直播間的 m3u8 由瀏覽器播放時以 CDP 擷取（不知道播放器 API）；網站不限制同一帳號同時觀看，多場次各開一個瀏覽器同時下載。直播間網址路徑第一段是 CloudFront 簽章 token，播放器會換新（tokengenerate），舊網址失效時由 `Session.renew_url` 向瀏覽器取得新網址。串流每 150 片段（約 5 分鐘）輪替 AES 金鑰，回溯前以片段開頭試解（`_decryptable`）。圖片網址沒有副檔名，下載後依檔頭補上（`utils/paths.sniff_extension`）。
 - **瀏覽器監控**：performance log 看不到跨網站 iframe 與 Web Worker 的請求，因此另以 CDP 自動附加所有目標監聽（`driver/browser/cdp_watch.py`）。
 - **當作套件使用時保持安靜**：import 不註冊 Rich；輸出走 contextvar `CURRENT_PUSHER` → CLI 的 RichPusher → logging（logger `streamdl`，掛 NullHandler）。API 預設不互動（`log.INTERACTIVE`）。
 - **回溯與續傳**：關閉回溯時會移除上次回溯加入的片段；續傳時沿用上次的排序鍵模式，避免同一片段存兩份。
@@ -67,13 +68,14 @@ utils/          console（Rich）、log（訊息 / 詢問）、reporters（loggi
 
 ## 測試與驗證
 
-- `python -m pytest`：單元與端對端測試（本機模擬伺服器、假瀏覽器、CENC 測試加密器 `tests/unit/cenc_fixture.py`）。2026-11-20 為 **141 passed**。
+- `python -m pytest`：單元與端對端測試（本機模擬伺服器、假瀏覽器、CENC 測試加密器 `tests/unit/cenc_fixture.py`）。2026-11-22 為 **161 passed**。
 - 真實檔案驗證：以 ffmpeg 產生測試資料（`testsrc` + `sine`，`-f hls` 加 `-hls_key_info_file`、`-f dash -use_template 1 -use_timeline 1`），以 cenc_fixture 加密成 cenc / cbcs 版本，再用本機 HTTP 伺服器跑 CLI 或 exe，以 ffprobe 檢查時長、framemd5 比對。
 - 驗證 exe 時把 ffmpeg 從 PATH 移除（`PATH=C:\Windows\System32;C:\Windows`），確認使用的是內嵌版。
 
 ## 打包與發布
 
 ```bash
+rm -rf build                                              # 舊的 build/lib 會被打包進 wheel
 python -m PyInstaller StreamDownloader.spec --noconfirm   # → dist/StreamDownloader.exe（自動內嵌 ffmpeg，可用 FFMPEG_BIN 指定）
 python -m pip wheel . --no-deps -w dist                   # → dist/streamdl-<版本>-py3-none-any.whl
 ```
@@ -82,15 +84,15 @@ python -m pip wheel . --no-deps -w dist                   # → dist/streamdl-<�
 
 開發習慣：較大的功能開 `feature/*` 分支 → PR → merge；小修正與版本號可直接在 main。
 
-## 目前狀態（2026-11-20）
+## 目前狀態（2026-11-30）
 
-已發布 v0.5.3。相較 v0.5.2（瀏覽器監控可擷取跨網站 iframe / Web Worker 的請求），v0.5.3 包含：
-- 固定瀏覽器設定檔預設開啟（`%LOCALAPPDATA%\StreamDownloader\chrome`；`--chrome-profile none` 改用暫存設定檔），新增 `driver/browser/profile.py`
-- 同時需要多個瀏覽器時，後續瀏覽器使用設定檔副本（含擴充功能，登入 cookies 以 CDP 複製）
-- SINGULAR LIVE：多個視角各用一個瀏覽器同時進入直播間；視窗標題標記視角；區域限制時以瀏覽器網路偵測 VPN 是否已連上並自動重新進入
-- 瀏覽器監控進入 SINGULAR LIVE 官網任何頁面時先自動登入（`prepare_browser`）
-- 對應的 README、架構文件與測試（`tests/unit/test_chrome_profile.py` 等）
-- 修正：PATH 中沒有 PowerShell 時讀不到 Chrome 版本，導致下載到不相符的 ChromeDriver；改為先讀 chrome.exe 旁的版本資料夾，再以絕對路徑呼叫 PowerShell
+已發布 v0.5.4（實測下載 zaiko 直播成功）。相較 v0.5.3：
+- 新增 zaiko 適配器（`extractor/adapters/zaiko/`）：活動頁 / 電子票券 / 直播間網址；自動登入等 Cloudflare 驗證自然通過；已開始的場次各開一個瀏覽器同時下載；活動資訊、票券資訊、封面與演出者圖片
+- 串流網址的簽章 token 失效時由 `Session.renew_url` 向瀏覽器取得新網址（HLS `_renew` / `_move_segments`）
+- 回溯前以片段開頭試解，跳過金鑰已輪替的片段（`_decryptable`、`decrypt.head_signature`）
+- 固定設定檔被上一次執行的 Chrome 占用時改用設定檔副本（`profile_in_use`），不再卡在新分頁
+- 沒有副檔名的附件下載後依檔頭補上（`sniff_extension`）
+- 打包前清除 `build/`：v0.5.1~0.5.3 的 wheel 誤含舊的 `build/lib/src/`
 
 ## 已知限制 / 可能的後續工作
 
