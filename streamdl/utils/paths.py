@@ -21,6 +21,24 @@ def sanitize_filename(name: str, max_length: int = 200) -> str:
     return name[:max_length] or "media"
 
 
+_MAGIC = ((bytes.fromhex("ffd8ff"), ".jpg"), (bytes.fromhex("89504e47"), ".png"), (b"GIF8", ".gif"),
+          (b"<svg", ".svg"), (b"<?xml", ".svg"))
+
+
+def sniff_extension(path: Path) -> str:
+    """依檔案開頭判斷圖片副檔名；無法判斷時回傳 .bin"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+    except OSError:
+        return ".bin"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    if head[4:12] in (b"ftypavif", b"ftypavis"):
+        return ".avif"
+    return next((ext for magic, ext in _MAGIC if head.startswith(magic)), ".bin")
+
+
 def url_basename(url: str) -> str:
     """網址最後一段的檔名（不含 query）"""
     return Path(urlsplit(url).path).name

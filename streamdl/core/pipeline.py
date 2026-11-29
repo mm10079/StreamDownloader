@@ -16,7 +16,7 @@ from ..postprocess import merge_playlist
 from ..protocol import StreamContext, StreamError, StreamResult, protocol_for
 from ..session import SessionManager
 from ..utils import log
-from ..utils.paths import StreamPaths, sanitize_filename
+from ..utils.paths import StreamPaths, sanitize_filename, sniff_extension
 from .models import AttachmentKind, AttachmentSpec, MediaJob, StreamSpec
 from .options import Options
 from .result import AttachmentOutcome, DownloadResult, StreamOutcome
@@ -152,12 +152,18 @@ class Pipeline:
             if item.kind is AttachmentKind.TEXT:
                 dest.write_text(str(item.data), encoding="utf-8")
                 return AttachmentOutcome(dest, True)
+            if not dest.suffix:     # 網址沒有副檔名（例如圖片伺服器）：下載後依內容補上
+                done = next((p for p in dest.parent.glob(dest.name + ".*") if p.suffix != ".part"), None)
+                if done is not None:
+                    return AttachmentOutcome(done, True, item.url)
             if dest.exists():
                 return AttachmentOutcome(dest, True, item.url)
             res = await fetch_with_retry(self.fetcher, FetchRequest(url=item.url, dest=dest, session_id=item.session_id),
                                          retries=self.options.retries)
             if not res.ok:
                 await log.warning(f"附件下載失敗：{item.url}（{res.error or res.status}）")
+            elif not dest.suffix and dest.exists():
+                dest = dest.replace(dest.with_name(dest.name + sniff_extension(dest)))
             return AttachmentOutcome(dest, res.ok, item.url)
 
         results = await asyncio.gather(*(one(i) for i in items))

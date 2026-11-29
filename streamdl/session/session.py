@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from ..driver.base_driver import BaseBrowser
 
 Refresher = Callable[["Session"], Awaitable[None]]
+UrlRenewer = Callable[[str], Awaitable[Optional[str]]]
 
 
 class Authority(str, Enum):
@@ -49,6 +50,9 @@ class Session:
 
         self._refresher: Optional[Refresher] = None
         self._refresh_lock = asyncio.Lock()
+        self._url_renewer: Optional[UrlRenewer] = None
+        self._renew_lock = asyncio.Lock()
+        self._renewed: dict[str, str] = {}
         self._client: Optional[httpx.AsyncClient] = None
         self._sync_task: Optional[asyncio.Task] = None
 
@@ -178,6 +182,28 @@ class Session:
             self.version += 1
             return True
 
+    # ---------------- 串流網址換新 ----------------
+
+    def set_url_renewer(self, renewer: Optional[UrlRenewer]) -> None:
+        """由提取器提供：簽章網址（例如路徑中的 token）過期時，取得播放器換發的新網址"""
+        self._url_renewer = renewer
+
+    async def renew_url(self, old: str) -> Optional[str]:
+        """回傳新的網址；無法取得時回傳 None。同一個舊網址只換新一次（影像、音訊軌共用結果）"""
+        if self._url_renewer is None:
+            return None
+        async with self._renew_lock:
+            if old in self._renewed:
+                return self._renewed[old]
+            try:
+                new = await self._url_renewer(old)
+            except Exception:
+                new = None
+            if not new or new == old:
+                return None
+            self._renewed[old] = new
+            return new
+
     # ---------------- fork ----------------
 
     def fork(self, session_id: Optional[str] = None) -> "Session":
@@ -185,6 +211,7 @@ class Session:
         other = Session(session_id, headers=self.headers, proxy=self.proxy, timeout=self.timeout)
         other.set_cookies(list(self.jar))
         other._refresher = self._refresher
+        other._url_renewer = self._url_renewer
         return other
 
 

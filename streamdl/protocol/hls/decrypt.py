@@ -26,6 +26,14 @@ def _media_signature(head: bytes) -> int:
     return 0
 
 
+def head_signature(data: bytes, key: bytes, iv_hex: str) -> int:
+    """只用片段開頭（例如 Range 請求取得的前 1 KB）試解，回傳 _media_signature"""
+    n = min(len(data), 1024) // 16 * 16
+    if n < 16:
+        return 0
+    return _media_signature(AES.new(key, AES.MODE_CBC, bytes.fromhex(iv_hex)).decrypt(data[:n]))
+
+
 def check_aes128(data: bytes, key: bytes, iv_hex: str) -> Optional[bool]:
     """以一個加密片段試解，判斷金鑰是否正確
     True：解出已知的片段格式；None：PKCS7 填充正確但格式不明（多半正確）；False：錯誤金鑰"""

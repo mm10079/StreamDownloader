@@ -74,10 +74,16 @@ class ExtractContext:
 
         source = None       # 持有固定設定檔的瀏覽器（要從它複製 cookies）
         if profile and self.options.chrome_profile:
-            from ..driver.browser.profile import clone_profile
+            from ..driver.browser.profile import clone_profile, profile_in_use
             path = str(Path(self.options.chrome_profile).expanduser().resolve())
             source = next((b for b in self.browsers if getattr(b, "user_data_dir", None) == path), None)
-            if source is None:
+            if source is None and await asyncio.to_thread(profile_in_use, path):
+                await log.warning("固定設定檔正被另一個 Chrome 使用（例如上一次執行仍保持開啟的瀏覽器），"
+                                  "這次改用設定檔副本；登入狀態可能無法沿用，需要重新登入。"
+                                  "關閉該 Chrome 後再執行即可沿用固定設定檔")
+                browser.user_data_dir = await asyncio.to_thread(clone_profile, path)
+                browser.temp_profile = True
+            elif source is None:
                 Path(path).mkdir(parents=True, exist_ok=True)
                 browser.user_data_dir = path
             else:

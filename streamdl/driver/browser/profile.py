@@ -30,6 +30,33 @@ def default_profile_dir() -> str:
     return str(Path.home() / ".streamdl" / "chrome")
 
 
+def profile_in_use(path: str) -> bool:
+    """設定檔是否正被執行中的 Chrome 使用（例如上一次執行保持開啟的瀏覽器、或其他程式開啟的 Chrome）。
+    這時再以同一個設定檔啟動，Chrome 只會在既有的視窗開新分頁，程式無法控制瀏覽器而卡住"""
+    folder = Path(path)
+    if os.name == "nt":
+        lock = folder / "lockfile"         # Chrome 執行時以獨占方式開啟
+        if not lock.exists():
+            return False
+        try:
+            os.close(os.open(lock, os.O_RDWR))
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+    lock = folder / "SingletonLock"         # 符號連結：{主機名稱}-{pid}
+    try:
+        pid = int(os.readlink(lock).rsplit("-", 1)[-1])
+    except (OSError, ValueError):
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
 def clone_profile(src: str) -> str:
     """把設定檔複製到新的暫存資料夾並回傳路徑；呼叫端負責在使用完畢後以 remove_profile 刪除"""
     source = Path(src)

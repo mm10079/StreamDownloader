@@ -14,7 +14,7 @@ from ...utils.paths import StreamPaths, url_basename
 from ..base import StreamContext, StreamError, StreamProtocol, StreamResult
 from . import parser
 from ...postprocess.cenc import init_kids, pick_cenc_key
-from .decrypt import check_aes128, decrypt_aes128, resolve_iv
+from .decrypt import check_aes128, decrypt_aes128, head_signature, resolve_iv
 
 AUDIO_EXTS = {"aac", "m4a", "mp3"}
 SAVE_EVERY = 20
@@ -103,11 +103,13 @@ class HlsProtocol(StreamProtocol):
     # 播放清單
     # ======================================================================
     async def _load_first_playlist(self) -> parser.MediaPlaylist:
-        text, status = await request_text(self.session, self.ctx.stream.url)
+        text, status = await request_text(self.session, self.media_url)
+        if text is None and await self._renew():        # 續傳時舊的簽章網址可能已過期
+            text, status = await request_text(self.session, self.media_url)
         if text is None:
-            raise StreamError(f"無法讀取播放清單 (HTTP {status}): {self.ctx.stream.url}")
+            raise StreamError(f"無法讀取播放清單 (HTTP {status}): {self.media_url}")
         if parser.is_master(text):
-            self.master_url = self.ctx.stream.url
+            self.master_url = self.media_url
             if self.track == "main":
                 self._backup(self.master_url, text)     # 主播放清單放在 backup/{title}/playlists
             await self._select_variant(text)
@@ -156,10 +158,49 @@ class HlsProtocol(StreamProtocol):
             text, status = await request_text(self.session, self.media_url)
             if text is None and self.master_url and await self._select_variant():
                 text, status = await request_text(self.session, self.media_url)   # 媒體網址可能過期
+            if text is None and await self._renew():
+                text, status = await request_text(self.session, self.media_url)   # 簽章網址已換新
             if text is None:
                 return None
         self._backup(self.media_url, text)
         return parser.parse_media(text, self.media_url)
+
+    async def _renew(self) -> bool:
+        """播放清單網址失效（例如路徑中的簽章 token 過期）時，向提取器取得播放器換發的新網址，
+        並把尚未完成的片段與網址模板改到新的路徑"""
+        old_media = self.media_url
+        new = await self.session.renew_url(self.master_url or self.media_url)
+        if not new:
+            return False
+        if self.master_url:
+            self.master_url = new
+            if not await self._select_variant():
+                return False
+        else:
+            self.media_url = new
+        await log.info(f"[{self.name}] 串流網址已更新：{self.media_url}")
+        if moved := self._move_segments(old_media, self.media_url):
+            await log.debug(f"[{self.name}] {moved} 個未完成的片段改用新網址")
+        return True
+
+    def _move_segments(self, old_media: str, new_media: str) -> int:
+        old_dir, new_dir = old_media.split("?")[0].rsplit("/", 1)[0] + "/", new_media.split("?")[0].rsplit("/", 1)[0] + "/"
+        if old_dir == new_dir or not hasattr(self, "store"):
+            return 0
+        esc = lambda s: s.replace("{", "{{").replace("}", "}}")
+        if self.template and self.template.pattern.startswith(esc(old_dir)):
+            self.template = self.template.model_copy(
+                update={"pattern": esc(new_dir) + self.template.pattern[len(esc(old_dir)):]})
+        moved = 0
+        for seg in self.store.ordered():
+            if seg.status is SegStatus.DONE or not seg.url.startswith(old_dir):
+                continue
+            seg.url = new_dir + seg.url[len(old_dir):]
+            moved += 1
+            if seg.status is SegStatus.FAILED and self._tg is not None:
+                seg.status = SegStatus.PENDING
+                self._schedule(seg)
+        return moved
 
     def _backup(self, url: str, text: str) -> None:
         name = url_basename(url) or "playlist.m3u8"
@@ -308,16 +349,12 @@ class HlsProtocol(StreamProtocol):
             return
 
         ref = self.store.get(min(known))
+        nums = await self._decryptable(nums, ref)
+        if not nums:
+            return
         for n in nums:
             url = tpl.format(n)
-            enc = None
-            est_seq = None
-            if ref.media_sequence is not None:
-                est_seq = ref.media_sequence - round((ref.key - n) / tpl.space)
-            if ref.encryption:
-                enc = ref.encryption.model_copy()
-                if not enc.iv_explicit:
-                    enc.iv = resolve_iv(None, est_seq)
+            est_seq, enc = self._backfill_encryption(ref, n)
             seg = Segment(key=n, url=url, filename=self._filename(n, url),
                           duration=self.store.data.target_duration, media_sequence=est_seq,
                           encryption=enc, init_url=ref.init_url, from_backfill=True)
@@ -325,6 +362,59 @@ class HlsProtocol(StreamProtocol):
                 self._schedule(seg)
         await log.success(f"[{self.name}] 回溯新增 {len(nums)} 個片段（{nums[0]} ~ {nums[-1]}）")
         await self._update_progress()
+
+    def _backfill_encryption(self, ref: Segment, n: int) -> tuple[Optional[int], Optional[KeyInfo]]:
+        """回溯片段沿用最早已知片段的金鑰；IV 未明示時依推算的媒體序號"""
+        est_seq = None
+        if ref.media_sequence is not None and self.template is not None:
+            est_seq = ref.media_sequence - round((ref.key - n) / self.template.space)
+        enc = None
+        if ref.encryption:
+            enc = ref.encryption.model_copy()
+            if not enc.iv_explicit:
+                enc.iv = resolve_iv(None, est_seq)
+        return est_seq, enc
+
+    async def _head(self, url: str) -> Optional[bytes]:
+        try:
+            resp = await self.session.client().get(url, headers={"Range": "bytes=0-1023"})
+        except Exception:
+            return None
+        return resp.content[:1024] if resp.status_code in (200, 206) else None
+
+    async def _decryptable(self, nums: list[int], ref: Segment) -> list[int]:
+        """AES-128 串流常定期輪替金鑰（例如每 5 分鐘），播放清單只列出目前的金鑰：
+        更早的片段用的是已無法取得的舊金鑰。以片段開頭試解，二分搜尋找出仍能以已知金鑰解密的範圍"""
+        if not (ref.encryption and ref.encryption.method == "AES-128" and self.template):
+            return nums
+        try:
+            ref.encryption.local = await self._ensure_aux(ref.encryption.uri, "key", ".key", samples=[ref])
+            key = self._key_bytes.get(ref.encryption.uri) or (self.paths.fragments / ref.encryption.local).read_bytes()
+        except Exception:
+            return nums
+
+        async def ok(n: int) -> Optional[bool]:
+            _, enc = self._backfill_encryption(ref, n)
+            data = await self._head(self.template.format(n))
+            return None if data is None else head_signature(data, key, enc.iv) > 0
+
+        if not await ok(ref.key):       # 已知片段本身的格式無法辨識：不檢查
+            return nums
+        if await ok(nums[-1]) is False:
+            await log.warning(f"[{self.name}] 較早的片段使用已輪替的金鑰（播放清單中已沒有），無法解密，不回溯")
+            return []
+        if await ok(nums[0]) is not False:
+            return nums
+        lo, hi = 0, len(nums) - 1       # nums[lo] 無法解密、nums[hi] 可以
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if await ok(nums[mid]) is False:
+                lo = mid
+            else:
+                hi = mid
+        await log.warning(f"[{self.name}] 片段 {nums[0]} ~ {nums[hi - 1]} 使用已輪替的金鑰（播放清單中已沒有），"
+                          f"無法解密，只回溯 {nums[hi]} 之後的片段")
+        return nums[hi:]
 
     # ======================================================================
     # 下載
