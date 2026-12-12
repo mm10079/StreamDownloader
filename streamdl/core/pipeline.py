@@ -129,8 +129,13 @@ class Pipeline:
         ok = result.complete
         if result.playlist and result.output and self.options.merge:
             if result.complete:
-                ok = await merge_playlist(result.playlist, result.output, self.options.ffmpeg,
-                                          audio=result.audio_playlist, audio_offset=result.audio_offset)
+                try:
+                    ok = await merge_playlist(result.playlist, result.output, self.options.ffmpeg,
+                                              audio=result.audio_playlist, audio_offset=result.audio_offset)
+                except Exception as e:      # 例如無法啟動 ffmpeg：立即顯示原因，不要等到程式結束
+                    ok = False
+                    await log.error(f"[{stream.title}] 合併時發生錯誤：{_describe(e)}；"
+                                    f"片段已保留，可手動合併：{result.playlist}")
                 if not ok:
                     outcome.error = "合併失敗"
             else:

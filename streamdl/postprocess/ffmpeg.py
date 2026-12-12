@@ -1,5 +1,4 @@
 import asyncio
-import os
 import re
 import shutil
 import sys
@@ -99,16 +98,17 @@ async def merge_playlist(playlist: Path, output: Path, ffmpeg: str = "ffmpeg",
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp = output.with_name(output.stem + ".merging" + output.suffix)
     input_opts = ["-allowed_extensions", "ALL", "-protocol_whitelist", "file,crypto"]
+    # 以絕對路徑傳入、不設定工作目錄：Windows 無法以超過 260 字元的資料夾作為工作目錄啟動程式
+    # （標題很長時 backup/{標題}/decrypted 很容易超過），ffmpeg 本身則支援長路徑
     if audio is None:
-        args = [*input_opts, "-i", playlist.name]
+        args = [*input_opts, "-i", str(playlist.resolve())]
     else:
-        rel = os.path.relpath(audio, playlist.parent).replace("\\", "/")
         delay_video = ["-itsoffset", f"{-audio_offset:.3f}"] if audio_offset < -0.0005 else []
         delay_audio = ["-itsoffset", f"{audio_offset:.3f}"] if audio_offset > 0.0005 else []
-        args = [*input_opts, *delay_video, "-i", playlist.name,
-                *input_opts, *delay_audio, "-i", rel, "-map", "0:v?", "-map", "1:a"]
+        args = [*input_opts, *delay_video, "-i", str(playlist.resolve()),
+                *input_opts, *delay_audio, "-i", str(audio.resolve()), "-map", "0:v?", "-map", "1:a"]
     code, err = await run_ffmpeg(exe, [*args, "-c", "copy", str(tmp.resolve())],
-                                 label=f"合併 {output.name}", cwd=playlist.parent, done=f"合併完成：{output}")
+                                 label=f"合併 {output.name}", done=f"合併完成：{output}")
     if code != 0:
         tmp.unlink(missing_ok=True)
         await log.error(f"ffmpeg 合併失敗（{code}）：{_error_lines(err)}")
