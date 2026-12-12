@@ -1,6 +1,6 @@
 # StreamDownloader（streamdl）專案說明
 
-給 Claude Code 與接手開發者的工作階段交接文件。最後更新：2026-11-30。
+給 Claude Code 與接手開發者的工作階段交接文件。最後更新：2026-12-13。
 **一律以繁體中文回覆使用者。**
 
 ## 專案概要
@@ -8,7 +8,7 @@
 - HLS（m3u8）/ DASH（mpd）串流下載器：直播監控、斷點續傳、回溯較早片段、AES-128 / CENC 解密、ffmpeg 合併。
 - 網站適配器：ZAN-LIVE、SINGULAR LIVE、zaiko、Twitter（X）Space；沒有適配器時以「直接網址」或「瀏覽器監控」處理。
 - 形式：CLI（`streamdl` / `python -m streamdl`）、Windows exe（內嵌 ffmpeg）、Python 套件（`streamdl.download()`）。
-- Repo：`github.com/mm10079/StreamDownloader`（私有）。目前版本 **0.5.4**（`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取）。
+- Repo：`github.com/mm10079/StreamDownloader`（私有）。目前版本 **0.5.5**（`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取）。
 - 舊版專案（僅供參考，不再開發）：`M:\自製資料\開發中\專案進行中\m3u8下載器`。
 
 ## 新設備環境設定
@@ -57,7 +57,7 @@ utils/          console（Rich）、log（訊息 / 詢問）、reporters（loggi
 - **當作套件使用時保持安靜**：import 不註冊 Rich；輸出走 contextvar `CURRENT_PUSHER` → CLI 的 RichPusher → logging（logger `streamdl`，掛 NullHandler）。API 預設不互動（`log.INTERACTIVE`）。
 - **回溯與續傳**：關閉回溯時會移除上次回溯加入的片段；續傳時沿用上次的排序鍵模式，避免同一片段存兩份。
 - **檔案寫入**：片段先寫 `.part` 再改名，存在的檔案必定完整。
-- **Windows 注意**：網址含 `&` 必須加引號；PowerShell 5.1 傳遞含雙引號的長字串會被切碎，發布說明用 `gh release create --notes-file`；stdin 導向 NUL 時 `isatty()` 仍為 True（`log.ask` 已處理 EOF）。
+- **Windows 注意**：ffmpeg 一律以絕對路徑呼叫、不設定工作目錄（標題很長時 `backup/{標題}/decrypted` 超過 260 字元，即使開啟長路徑也無法作為子程序的工作目錄，會導致合併失敗）；網址含 `&` 必須加引號；PowerShell 5.1 傳遞含雙引號的長字串會被切碎，發布說明用 `gh release create --notes-file`；stdin 導向 NUL 時 `isatty()` 仍為 True（`log.ask` 已處理 EOF）。
 
 ## 範圍界線（不要實作）
 
@@ -68,7 +68,7 @@ utils/          console（Rich）、log（訊息 / 詢問）、reporters（loggi
 
 ## 測試與驗證
 
-- `python -m pytest`：單元與端對端測試（本機模擬伺服器、假瀏覽器、CENC 測試加密器 `tests/unit/cenc_fixture.py`）。2026-11-22 為 **161 passed**。
+- `python -m pytest`：單元與端對端測試（本機模擬伺服器、假瀏覽器、CENC 測試加密器 `tests/unit/cenc_fixture.py`）。2026-12-13 為 **162 passed**。
 - 真實檔案驗證：以 ffmpeg 產生測試資料（`testsrc` + `sine`，`-f hls` 加 `-hls_key_info_file`、`-f dash -use_template 1 -use_timeline 1`），以 cenc_fixture 加密成 cenc / cbcs 版本，再用本機 HTTP 伺服器跑 CLI 或 exe，以 ffprobe 檢查時長、framemd5 比對。
 - 驗證 exe 時把 ffmpeg 從 PATH 移除（`PATH=C:\Windows\System32;C:\Windows`），確認使用的是內嵌版。
 
@@ -84,9 +84,13 @@ python -m pip wheel . --no-deps -w dist                   # → dist/streamdl-<�
 
 開發習慣：較大的功能開 `feature/*` 分支 → PR → merge；小修正與版本號可直接在 main。
 
-## 目前狀態（2026-11-30）
+## 目前狀態（2026-12-13）
 
-已發布 v0.5.4（實測下載 zaiko 直播成功）。相較 v0.5.3：
+已發布 v0.5.5。相較 v0.5.4：
+- 修正：標題很長時（`backup/{標題}/decrypted` 超過 260 字元）合併靜默失敗、沒有輸出影片。原因是 Windows 無法以長路徑作為子程序工作目錄；`merge_playlist` 改以絕對路徑呼叫 ffmpeg，合併時的例外也會立即顯示（`tests/unit/test_merge_long_path.py`）
+- README：需要 VPN 的影片在重新開啟的瀏覽器中要再次開啟 VPN
+
+v0.5.4（實測下載 zaiko 直播成功）相較 v0.5.3：
 - 新增 zaiko 適配器（`extractor/adapters/zaiko/`）：活動頁 / 電子票券 / 直播間網址；自動登入等 Cloudflare 驗證自然通過；已開始的場次各開一個瀏覽器同時下載；活動資訊、票券資訊、封面與演出者圖片
 - 串流網址的簽章 token 失效時由 `Session.renew_url` 向瀏覽器取得新網址（HLS `_renew` / `_move_segments`）
 - 回溯前以片段開頭試解，跳過金鑰已輪替的片段（`_decryptable`、`decrypt.head_signature`）
