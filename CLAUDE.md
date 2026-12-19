@@ -8,7 +8,7 @@
 - HLS（m3u8）/ DASH（mpd）串流下載器：直播監控、斷點續傳、回溯較早片段、AES-128 / CENC 解密、ffmpeg 合併。
 - 網站適配器：ZAN-LIVE、SINGULAR LIVE、zaiko、Twitter（X）Space；沒有適配器時以「直接網址」或「瀏覽器監控」處理。
 - 形式：CLI（`streamdl` / `python -m streamdl`）、Windows exe（內嵌 ffmpeg）、Python 套件（`streamdl.download()`）。
-- Repo：`github.com/mm10079/StreamDownloader`（私有）。目前版本 **0.5.5**（`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取）。
+- Repo：`github.com/mm10079/StreamDownloader`（私有）。目前版本 **0.5.6**（`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取）。
 - 舊版專案（僅供參考，不再開發）：`M:\自製資料\開發中\專案進行中\m3u8下載器`。
 
 ## 新設備環境設定
@@ -87,7 +87,7 @@ python -m pip wheel . --no-deps -w dist                   # → dist/streamdl-<�
 
 ## 目前狀態（2026-12-19）
 
-已發布 v0.5.5；main 上另有**尚未發布**的變更（下一版 v0.5.6）：
+已發布 v0.5.6。相較 v0.5.5：
 - `--no-media`：各網站只下載活動資訊與圖片，不需購票、不進入直播間，結束後不保留瀏覽器（見上方「重要設計原則」；測試 `test_no_media_*`）
 
 下一步（已討論、尚未實作）：**私人功能不進公開版**。結論是不要用密碼 / 隱藏參數上鎖（exe 與 wheel 都能還原原始碼），改為：
