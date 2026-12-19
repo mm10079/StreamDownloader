@@ -103,6 +103,8 @@ class SingularLiveExtractor(InfoExtractor):
             raise SingularError("SINGULAR LIVE 需要以瀏覽器登入與進入直播間，無法使用 --browser never")
 
         detail, play = parse_detail(url), parse_play(url)
+        if not opts.media and play and not detail:
+            raise SingularError("--no-media 不進入直播間：請改用活動資訊頁網址（不是播放頁 /play/ 網址）")
         lang = (detail or play)[0] if (detail or play) else "zh"
         urls = self.base_urls or SingularUrls(lang=lang)
         ticket_id = content_id = None
@@ -125,6 +127,11 @@ class SingularLiveExtractor(InfoExtractor):
             raise SingularError("頁面中找不到活動資料（data-event），請改用活動資訊頁網址")
         title = pages.event_title(event, html)
         await log.info(f"SINGULAR LIVE：{title}")
+        if not opts.media:      # 活動資訊頁不需要登入或購票；不進入直播間
+            await log.info("SINGULAR LIVE：--no-media：只下載活動資訊與封面，不登入、不進入直播間")
+            job = MediaJob(title=title, output_dir=opts.output / sanitize_filename(title))
+            job.attachments += self._event_attachments(Layout(Path(".")), event, html, urls, session.id, opts)
+            return job
         if event.get("viewable_region") == "jp_only":
             await log.info("SINGULAR LIVE：此活動僅限日本 IP 觀看，進入直播間時需要開啟 VPN")
 

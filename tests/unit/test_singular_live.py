@@ -11,6 +11,8 @@ import pytest
 
 from streamdl.core.options import Options
 from streamdl.core.pipeline import Pipeline
+from streamdl.extractor import ExtractContext
+from streamdl.session import SessionManager
 from streamdl.extractor.adapters.singular_live import extractor as sl_extractor
 from streamdl.extractor.adapters.singular_live import pages
 from streamdl.extractor.adapters.singular_live.extractor import SingularLiveExtractor
@@ -423,3 +425,27 @@ def test_login_state_buttons():
     assert pages.login_state('<button class="logout-button"><span class="--label">LOGOUT</span></button>') is True
     assert pages.login_state('<button class="login-button"><span class="--label">LOGIN</span></button>') is False
     assert pages.login_state("<div>loading</div>") is None
+
+
+class NoLoginBrowser(UserBrowser):
+    manual_login = False        # 使用者沒有登入
+
+
+def test_no_media_skips_login_and_room(singular, tmp_path):
+    SingularMock.owned = []                     # 未購買也可以下載活動資訊
+    job, ok = run_singular(singular, tmp_path, NoLoginBrowser, media=False)
+    assert ok and job.streams == []
+    assert SingularMock.play_visitors == [] and SingularMock.uliza_requests == []   # 不進入直播間
+    root = tmp_path / "SINGULAR LIVE TV（仮題）vol.１"
+    assert (root / "web info" / "attachments" / "event.json").exists()
+    assert (root / "images" / "cover.jpg").exists()
+
+
+def test_no_media_rejects_play_url(tmp_path):
+    from streamdl.extractor.adapters.singular_live.extractor import SingularError
+
+    async def main():
+        ctx = ExtractContext(options=Options(output=tmp_path, media=False), sessions=SessionManager())
+        await SingularLiveExtractor().extract("https://singular-live.thinkr.jp/zh/play/01a0fa5f-0000/01a03307-0000", ctx)
+    with pytest.raises(SingularError, match="no-media"):
+        asyncio.run(main())

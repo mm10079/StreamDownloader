@@ -24,7 +24,7 @@ class AttachmentBuilder:
     def __init__(self, urls: ZanUrls, live_name: str, session_id: str):
         self.urls = urls
         self.session_id = session_id
-        root = Path(sanitize_filename(live_name))
+        root = Path(sanitize_filename(live_name)) if live_name else Path(".")
         self.root = root
         self.logos = root / "images" / "logos"
         self.artists = root / "images" / "artists"
@@ -45,6 +45,20 @@ class AttachmentBuilder:
 
     def json(self, path: Path, data) -> None:
         self.items.append(AttachmentSpec(kind=AttachmentKind.JSON, path=path, data=data))
+
+    def build_event(self, cover: Optional[str], top_images: Iterable[str], tickets: list[dict],
+                    artists: list[ArtistDetail]) -> list[AttachmentSpec]:
+        """不進入直播間就能取得的部分：封面、宣傳圖、票券、參演者"""
+        for u in [cover, *top_images]:
+            self.url(self.root, u)
+        self._event_items(tickets, artists)
+        return self.items
+
+    def _event_items(self, tickets: list[dict], artists: list[ArtistDetail]) -> None:
+        self.json(self.tickets_json / "liveTickets.json", tickets)
+        for a in artists:
+            self.url(self.artists, a.image_url)
+        self.json(self.tickets_json / "ticketGroupArtists.json", [a.model_dump() for a in artists])
 
     def build(
         self,
@@ -73,11 +87,7 @@ class AttachmentBuilder:
                 self.url(self.gifts, g.backgroundImage)
             self.json(self.gifts_json / f"{label}.json", [g.model_dump() for g in items])
 
-        self.json(self.tickets_json / "liveTickets.json", tickets)
-        for a in artists:
-            self.url(self.artists, a.image_url)
-        self.json(self.tickets_json / "ticketGroupArtists.json", [a.model_dump() for a in artists])
-
+        self._event_items(tickets, artists)
         for u in comments:
             self.url(self.comments, u)
         if metas.SeekBarthumbnailVttUrl:

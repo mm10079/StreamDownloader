@@ -153,7 +153,7 @@ StreamDownloader.exe "https://example.com/manifest.mpd" --key KID:KEY
 | `--live-idle-limit` | 10 | 直播連續幾次沒有新片段就視為結束 |
 | `--live-error-limit` | 10 | 連續幾次讀取播放清單失敗就視為結束 |
 | `--account` / `--password` | 環境變數 | 支援的網站自動登入用的帳密 |
-| `--media` / `--no-media` | 開 | 下載影音串流 |
+| `--media` / `--no-media` | 開 | 下載影音串流。`--no-media` 只下載活動資訊與圖片：不需要購票、不進入直播間（需要進入直播間才能取得的資料會略過），結束後也不保留瀏覽器；網站適配器請使用活動頁網址（zaiko 的直播間網址會改讀活動頁） |
 | `--attachment` / `--no-attachment` | 開 | 下載附件 |
 | `--skip` | | 略過的網址或 ID，以逗號分隔 |
 | `--wait` / `--no-wait` | 開 | 直播尚未開始時等待開播 |

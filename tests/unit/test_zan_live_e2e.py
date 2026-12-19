@@ -233,3 +233,41 @@ def test_kicked_session_recovers_by_reentering_room(zan_server, tmp_path):
     assert len(job.streams) == 1 and len(browsers) == 1     # 直播間網址只下載該視角
     assert ZanMock.room_owner["5752"].startswith("ok")
     assert set(ZanMock.room_visitors_ua) == {BROWSER_UA}
+
+
+def test_no_media_downloads_event_info_without_room(zan_server, tmp_path):
+    job, ok, browsers = run_zan(zan_server, tmp_path, "https://www.zan-live.com/zh-TW/live/detail/777", media=False)
+    assert ok and job.streams == []
+    assert browsers == [] and ZanMock.room_visitors_ua == []       # 不開瀏覽器、不進入直播間
+    root = tmp_path / "測試公演 ⧸ Day1"
+    assert (root / "cover.jpg").exists() and (root / "top.jpg").exists()
+    assert (root / "images" / "artists" / "artist.jpg").exists()
+    assert (root / "web info" / "tickets" / "liveTickets.json").exists()
+    assert not (root / "images" / "gifts").exists() and not (root / "raw comments").exists()
+
+
+def test_no_media_rejects_playroom_url(zan_server, tmp_path):
+    from streamdl.extractor.adapters.zan_live.extractor import ZanError
+    with pytest.raises(ZanError, match="no-media"):
+        run_zan(zan_server, tmp_path, "https://www.zan-live.com/zh-TW/live/play/5752/3619", media=False)
+
+
+def test_no_media_does_not_keep_browsers_open(monkeypatch):
+    from streamdl.utils import log
+    asked = []
+
+    async def ask(*args, **kwargs):
+        asked.append(args)
+        return ""
+
+    async def main():
+        monkeypatch.setattr(log, "interactive", lambda: True)
+        monkeypatch.setattr(log, "ask", ask)
+        for media in (False, True):
+            pipe = Pipeline(Options(media=media, keep_browser=True))
+            pipe.ctx.browsers.append(object())
+            await pipe._keep_browsers_open()
+            pipe.ctx.browsers.clear()
+            await pipe.fetcher.aclose()
+    asyncio.run(main())
+    assert len(asked) == 1          # 只有下載影片時才詢問是否關閉瀏覽器

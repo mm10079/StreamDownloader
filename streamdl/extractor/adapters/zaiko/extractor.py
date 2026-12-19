@@ -116,15 +116,18 @@ class ZaikoExtractor(InfoExtractor):
         if not (room_in or eticket or parse_event_url(url)):
             raise ZaikoError(f"無法辨識的 zaiko 網址：{url}")
 
+        no_media = not opts.media       # 只下載活動資訊與圖片：不進入直播間，不需要購票
         browser = await ctx.new_browser(headless=False, profile=True)
         session = ctx.new_session({"Referer": "https://zaiko.io/"})
         await session.attach_browser(browser, authority=True)
         session.start_browser_sync(SYNC_INTERVAL)
 
         # 1. 登入（電子票券與直播間需要登入；活動頁登入後已購票狀態才正確）
-        await asyncio.to_thread(browser.goto, url)
+        #    --no-media 時直播間網址改開活動頁；只有電子票券一定要登入
+        start = event_page(room_in["event"]) if (no_media and room_in) else url
+        await asyncio.to_thread(browser.goto, start)
         await asyncio.sleep(2)
-        viewer = await self._ensure_login(browser, url, ctx)
+        viewer = await self._ensure_login(browser, start, ctx, required=not no_media or eticket)
         await session.pull_from_browser()
 
         # 2. 直播間與活動資料
@@ -151,6 +154,10 @@ class ZaikoExtractor(InfoExtractor):
         title = sanitize_filename(event.get("name") or opts.title)
         await log.info(f"zaiko：{title}")
         job = MediaJob(title=title, output_dir=opts.output / title)
+        if no_media:
+            await log.info("zaiko：--no-media：只下載活動資訊、票券資訊與圖片，不進入直播間")
+            job.attachments += self._attachments(Path("."), event, viewer, details, session.id, opts)
+            return job
         if not event_id:
             if event.get("has_purchased_tickets") is False:
                 await log.warning("zaiko：此帳號沒有購買這個活動的票券，只下載活動資訊與圖片")
@@ -298,8 +305,9 @@ class ZaikoExtractor(InfoExtractor):
         else:
             await log.info("zaiko：請在瀏覽器中手動登入後繼續瀏覽")
 
-    async def _ensure_login(self, browser, url: str, ctx: ExtractContext) -> Optional[dict]:
-        """回傳 viewer（無法取得時為 None）"""
+    async def _ensure_login(self, browser, url: str, ctx: ExtractContext,
+                            required: bool = True) -> Optional[dict]:
+        """回傳 viewer（無法取得時為 None）；required=False 時自動登入失敗就略過，不等待手動登入"""
         state, viewer = await self._login_state(browser)
         if state is True:
             await log.info("zaiko：已登入")
@@ -313,6 +321,10 @@ class ZaikoExtractor(InfoExtractor):
             state, viewer = await self._login_state(browser)
             if state is not False:
                 return viewer
+        if not required:
+            await log.info("zaiko：未登入，略過需要登入的資訊（帳號的票券資訊）")
+            await asyncio.to_thread(browser.goto, url)
+            return None
 
         await asyncio.to_thread(browser.goto, login_url(url))
         await log.info(f"zaiko：請在瀏覽器中登入（{LOGIN_TIMEOUT // 60} 分鐘內），登入後會自動繼續")

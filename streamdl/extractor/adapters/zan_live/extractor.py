@@ -55,6 +55,8 @@ class ZanLiveExtractor(InfoExtractor):
     # ======================================================================
     async def extract(self, url: str, ctx: ExtractContext) -> MediaJob:
         opts = ctx.options
+        if not opts.media:
+            return await self._event_only(url, ctx)
         if opts.browser == "never":
             raise ZanError("ZAN-LIVE 必須由瀏覽器進入直播間以維持下載 session，無法使用 --browser never")
         await self._ask_credentials(ctx)
@@ -122,6 +124,29 @@ class ZanLiveExtractor(InfoExtractor):
                 if a.url is None or a.url not in seen_urls:
                     seen_urls.add(a.url or "")
                     job.attachments.append(a)
+        return job
+
+    async def _event_only(self, url: str, ctx: ExtractContext) -> MediaJob:
+        """--no-media：只從活動資訊頁與票券 API 下載活動資訊與圖片；不開瀏覽器、不進入直播間、不需要購票
+        （禮物、留言、Logo 等直播間內的資料略過）"""
+        opts = ctx.options
+        group_id = parse_detail(url)
+        if group_id is None:
+            raise ZanError("--no-media 不進入直播間：請改用活動資訊頁網址（/live/detail/…）")
+        probe = ctx.new_session(self._base_headers())
+        if opts.account and opts.password and await login_httpx(probe, self.urls, opts.account, opts.password):
+            await log.info("ZAN-LIVE：帳號登入成功")
+        tickets_raw: list[dict] = (await probe.client().get(self.urls.tickets_api(group_id))).json().get("result", [])
+        detail_soup = pages.soup_of((await probe.client().get(self.urls.detail(group_id))).text)
+        detail = pages.import_metas(DetailMetas, detail_soup)
+        title = pages.raw_metas(detail_soup).get("og:title") or detail.Title or opts.title
+        await log.info(f"ZAN-LIVE：{title}")
+        await log.info("ZAN-LIVE：--no-media：只下載活動資訊、票券與圖片，不進入直播間（直播間內的禮物、留言等略過）")
+        job = MediaJob(title=title, output_dir=opts.output / sanitize_filename(title))
+        if opts.attachment:
+            job.attachments = AttachmentBuilder(self.urls, "", probe.id).build_event(
+                cover=detail.Image, top_images=pages.top_title_images(detail_soup),
+                tickets=tickets_raw, artists=pages.extract_artists(detail_soup))
         return job
 
     # ======================================================================

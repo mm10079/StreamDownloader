@@ -292,3 +292,23 @@ def test_room_titles_parse():
             '<h1 data-testid="stream-title"><!--[--><!--[-->配信チケット_昼<!--]--><!--]--></h1>')
     assert pages.room_titles(html) == ("ESPERA -AdHoc Live Festival 2026 -", "配信チケット_昼")
     assert pages.room_titles("<html></html>") == ("", "")
+
+
+def test_no_media_room_url_without_login_or_purchase(tmp_path, monkeypatch):
+    fake = FakeZaikoBrowser(purchased=False, logged_in=False)
+    job = run(fake, tmp_path, monkeypatch, ROOM_NIGHT, media=False)
+    assert job.streams == [] and fake.drains == 0
+    assert not any("/stream/" in u for u in fake.visited)          # 不進入直播間
+    assert not any("/login" in u for u in fake.visited)            # 沒有帳密時不等待登入
+    assert fake.visited[0] == "https://zaiko.io/item/385658"       # 改開活動頁
+    paths = {str(a.path).replace("\\", "/") for a in job.attachments}
+    assert "web info/attachments/event.json" in paths and "images/cover" in paths
+
+
+def test_no_media_event_page_purchased(tmp_path, monkeypatch):
+    fake = FakeZaikoBrowser()
+    job = run(fake, tmp_path, monkeypatch, media=False)
+    assert job.streams == [] and fake.drains == 0
+    assert not any("/stream/" in u for u in fake.visited)
+    paths = {str(a.path).replace("\\", "/"): a for a in job.attachments}
+    assert paths["web info/tickets/viewer.json"].data == {"tickets": [212888]}     # 已登入時仍保存帳號的票券資訊

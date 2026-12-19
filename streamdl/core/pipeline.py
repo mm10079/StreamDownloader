@@ -62,6 +62,8 @@ class Pipeline:
         """有開啟的瀏覽器時，等使用者決定何時關閉（例如下載完成後繼續觀看直播到結束）"""
         if not (self.ctx.browsers and self.options.keep_browser and log.interactive()) or self.stop.is_set():
             return
+        if not self.options.media:      # --no-media 不進入直播間，沒有需要繼續觀看的瀏覽器
+            return
         await log.info(f"全部任務已結束，{len(self.ctx.browsers)} 個瀏覽器仍保持開啟，可以繼續觀看")
         await log.ask("按 Enter 關閉瀏覽器並結束（或按 Ctrl+C）…", stop=self.stop)
 
