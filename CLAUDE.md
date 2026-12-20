@@ -8,7 +8,7 @@
 - HLS（m3u8）/ DASH（mpd）串流下載器：直播監控、斷點續傳、回溯較早片段、AES-128 / CENC 解密、ffmpeg 合併。
 - 網站適配器：ZAN-LIVE、SINGULAR LIVE、zaiko、Twitter（X）Space；沒有適配器時以「直接網址」或「瀏覽器監控」處理。
 - 形式：CLI（`streamdl` / `python -m streamdl`）、Windows exe（內嵌 ffmpeg）、Python 套件（`streamdl.download()`）、簡易 GUI（`streamdl-gui` / `python -m streamdl_gui`，獨立套件 `streamdl_gui/`）。
-- Repo：`github.com/mm10079/StreamDownloader`（公開；私人功能不可 commit 進來）。目前版本 **0.5.6**（`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取）。
+- Repo：`github.com/mm10079/StreamDownloader`（公開；私人功能不可 commit 進來）。目前版本 **0.6.0**（`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取）。
 - 舊版專案（僅供參考，不再開發）：`M:\自製資料\開發中\專案進行中\m3u8下載器`。
 
 ## 新設備環境設定
@@ -104,13 +104,20 @@ python -m pip wheel . --no-deps -w dist                   # → dist/streamdl-<�
 
 ## 目前狀態（2026-12-20）
 
-分支 `feature/gui`：簡易 GUI（`streamdl_gui/`，含 DPAPI 記住密碼）、`ask_handler`、外掛改由 `--plugins` 指定、進度列寬度修正、SINGULAR LIVE 演出者圖片、除錯參數 `-v/--verbose`（CLI 切換 RichPusher 為 DEBUG；GUI 未勾選時隱藏 DEBUG 訊息）。執行記錄檔（`utils/runlog.py`、`utils/redact.py`，見「重要設計原則」）。GUI 已以測試（`tests/unit/test_gui.py`）與本機 HLS 實際下載驗證，GUI exe 已打包（約 126 MB，內嵌 ffmpeg）並確認可啟動、開出視窗；以 exe 實際下載與視窗外觀尚未驗證。
+已發布 v0.6.0（`feature/gui` 已以 PR #5 合併）。相較 v0.5.6：
+- 簡易 GUI（`streamdl_gui/`、`StreamDownloaderGUI.exe`）：設定檔「文件\StreamDownloader\config.json」、DPAPI 記住密碼、詢問對話框（`ask_handler`）、代碼解鎖回溯與外掛資料夾。使用者已以 GUI exe 實際下載測試
+- 執行記錄檔（`--log-file` 預設開、`--log-dir`）與敏感資訊遮蔽；`-v/--verbose`
+- `--keep-backup` / `--no-keep-backup`
+- 外掛資料夾只由 `--plugins` 指定
+- 進度列在中日文 cmd 長標題時換行堆疊的修正
+- SINGULAR LIVE 演出者圖片；附件 JSON 依 `--no-attachment` 建立
+- httpx 傳輸停滯偵測；程式圖示
 
-已發布 v0.5.6。相較 v0.5.5：
+v0.5.6 相較 v0.5.5：
 - `--no-media`：各網站只下載活動資訊與圖片，不需購票、不進入直播間，結束後不保留瀏覽器（見上方「重要設計原則」；測試 `test_no_media_*`）
 
 下一步（已討論、尚未實作）：**私人功能不進公開版**。結論是不要用密碼 / 隱藏參數上鎖（exe 與 wheel 都能還原原始碼），改為：
-1. ✅（未 commit）外部外掛資料夾只由參數指定：CLI `--plugins 資料夾1;資料夾2`、API `plugins=` 字串或清單（方便日後 GUI 傳入）。不讀環境變數、不自動搜尋任何位置，沒指定就不載入（測試因此不受本機外掛影響）。載入資料夾第一層名稱以 `streamdl_` 開頭的套件，沿用 `adapters/` 的掃描方式（`extractor.load_plugins`，測試 `test_plugins.py`）
+1. ✅（v0.6.0）外部外掛資料夾只由參數指定：CLI `--plugins 資料夾1;資料夾2`、API `plugins=` 字串或清單（方便日後 GUI 傳入）。不讀環境變數、不自動搜尋任何位置，沒指定就不載入（測試因此不受本機外掛影響）。載入資料夾第一層名稱以 `streamdl_` 開頭的套件，沿用 `adapters/` 的掃描方式（`extractor.load_plugins`，測試 `test_plugins.py`）
 2. 私人功能放在另一個私人 repo，clone 到外掛資料夾；公開版打包內容不變
 3. 若私人功能不只是提取器，在主程式加 hook（例如下載完成後、合併前）
 4. 加測試確認公開版 exe / wheel 不含私人模組
