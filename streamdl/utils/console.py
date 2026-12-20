@@ -238,6 +238,8 @@ class Message(BaseModel):
         if pusher.loglevel == LogLevel.DEBUG:
             self.capture_caller_frame()
         await pusher.push(self)
+        from . import runlog
+        runlog.record(self)     # 記錄檔：所有等級，在 except 區塊中時附上 traceback
 
 
 def display_width(text: str) -> int:

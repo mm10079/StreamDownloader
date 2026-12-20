@@ -18,6 +18,7 @@
 - 不會印出 Rich 畫面：訊息寫入 logging（logger 名稱 "streamdl"），可另外傳入 progress_hook
 - 不會在終端機詢問任何輸入（interactive=False）：需要的帳密請以 account / password 傳入
 - 下載完成後立即關閉瀏覽器（不等待 Enter）
+- 預設不寫記錄檔（log_file=True 開啟；結果的 log_file 為記錄檔路徑）
 """
 import asyncio
 from typing import Any, Optional
@@ -52,6 +53,7 @@ async def adownload(
     if interactive is None:
         interactive = ask_handler is not None
     options.setdefault("keep_browser", interactive)
+    options.setdefault("log_file", False)       # 當作套件使用時預設不寫記錄檔；需要時傳 log_file=True
     opts = Options(url=url, **options)          # 參數名稱拼錯會在這裡拋出 ValidationError
     pusher_token = CURRENT_PUSHER.set(HookPusher(progress_hook) if progress_hook else None)
     interactive_token = log.INTERACTIVE.set(interactive)

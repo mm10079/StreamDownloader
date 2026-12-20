@@ -180,6 +180,8 @@ StreamDownloader.exe "https://example.com/manifest.mpd" --key KID:KEY
 | `--keep-browser` / `--no-keep-browser` | 開 | 全部任務結束後保持瀏覽器開啟，按 Enter 才關閉 |
 | `--aria2-rpc` / `--aria2-secret` | | aria2 RPC 位址與密鑰（需先啟動 `aria2c --enable-rpc`） |
 | `-v` / `--verbose` | 關 | 顯示詳細的除錯訊息（含程式位置），回報問題時請開啟 |
+| `--log-file` / `--no-log-file` | 開 | 每次執行寫一份詳細記錄檔（含除錯訊息與完整錯誤追蹤），保留最近 20 份；密碼、cookies、金鑰、網址中的簽章會先遮蔽 |
+| `--log-dir` | `文件\StreamDownloader\logs` | 記錄檔資料夾 |
 
 ## 輸出資料夾結構
 

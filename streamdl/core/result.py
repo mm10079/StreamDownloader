@@ -34,6 +34,7 @@ class DownloadResult:
     streams: list[StreamOutcome] = field(default_factory=list)
     attachments: list[AttachmentOutcome] = field(default_factory=list)
     error: Optional[str] = None         # 解析階段的錯誤（例如不支援的網址、登入失敗）
+    log_file: Optional[Path] = None     # 本次執行的詳細記錄檔（--log-file）
 
     @property
     def ok(self) -> bool:

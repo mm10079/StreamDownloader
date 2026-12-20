@@ -15,10 +15,14 @@ from typing import Any, Optional
 
 from streamdl import __version__
 from streamdl.core.options import Options
+from streamdl.utils import runlog
 from streamdl.utils.log import AskRequest
+from streamdl.utils.paths import default_log_dir
 
 from . import config, secret, unlock
 from .runner import DownloadRunner
+
+ICON_PATH = Path(__file__).with_name("assets") / "icon.ico"
 
 # (選項名稱, 顯示名稱, 滑鼠停留時的說明)
 CHECKS = [
@@ -64,6 +68,7 @@ class App(tk.Tk):
         self.plugin_widgets: list[tk.Widget] = []
 
         self.title(f"StreamDownloader {__version__}")
+        self._set_icon()
         self.minsize(840, 600)
         geometry = self.settings["window"].get("geometry")
         self.geometry(geometry if isinstance(geometry, str) else "920x820")
@@ -194,6 +199,7 @@ class App(tk.Tk):
         ttk.Button(bottom, text="開啟輸出資料夾", command=self._open_output).pack(side="left")
         ttk.Button(bottom, text="開啟設定檔資料夾", command=lambda: _open_path(self.settings_path.parent)).pack(
             side="left", padx=6)
+        ttk.Button(bottom, text="開啟記錄資料夾", command=self._open_logs).pack(side="left")
         ttk.Label(bottom, text=f"設定檔：{self.settings_path}", foreground="gray").pack(side="left", padx=6)
 
     def _path_row(self, parent, row: int, name: str, label: str, directory: bool) -> None:
@@ -211,6 +217,15 @@ class App(tk.Tk):
             if chosen:
                 self.vars[name].set(str(Path(chosen)))
         ttk.Button(parent, text="瀏覽…", command=browse).grid(row=row, column=2, padx=6, pady=3)
+
+    def _set_icon(self) -> None:
+        """視窗與工作列圖示（exe 內由 spec 的 datas 帶入；找不到時沿用預設圖示）"""
+        icon = ICON_PATH
+        if icon.is_file() and sys.platform == "win32":
+            try:
+                self.iconbitmap(default=str(icon))      # default：對話框等子視窗也使用
+            except tk.TclError:
+                pass
 
     # ================= 代碼解鎖 =================
     def is_locked(self, feature: str) -> bool:
@@ -383,6 +398,8 @@ class App(tk.Tk):
             self._finished()
         elif kind == "failed":
             self._append_log(f"發生未預期的錯誤：{item[1]}", "error")
+            if runlog.LAST_PATH:
+                self._append_log(f"詳細記錄（含完整錯誤追蹤）：{runlog.LAST_PATH}（回報問題時請附上）", "warning")
             self._finished()
 
     def _handle_event(self, event: dict[str, Any]) -> None:
@@ -439,6 +456,12 @@ class App(tk.Tk):
         self.log.configure(state="disabled")
 
     # ================= 其他 =================
+    def log_dir(self) -> Path:
+        return Path(self.vars["log_dir"].get().strip() or default_log_dir())
+
+    def _open_logs(self) -> None:
+        _open_path(self.log_dir())
+
     def _open_output(self) -> None:
         output = Path(self.vars["output"].get() or "downloads")
         output.mkdir(parents=True, exist_ok=True)

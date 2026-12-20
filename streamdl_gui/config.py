@@ -12,9 +12,10 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
+from streamdl.utils.paths import app_data_dir, documents_dir  # noqa: F401（documents_dir 供外部使用）
+
 from . import unlock
 
-APP_DIR_NAME = "StreamDownloader"
 CONFIG_NAME = "config.json"
 CONFIG_VERSION = 1
 
@@ -22,33 +23,8 @@ CONFIG_VERSION = 1
 NEVER_SAVE = {"password", "url"}
 
 
-def documents_dir() -> Path:
-    """使用者的「文件」資料夾；Windows 以系統 API 取得實際位置"""
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            from ctypes import wintypes
-            from uuid import UUID
-
-            class GUID(ctypes.Structure):
-                _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
-                            ("Data3", wintypes.WORD), ("Data4", wintypes.BYTE * 8)]
-
-            raw = UUID("{FDD39AD0-238F-46AF-ADB4-6C85480369C7}").bytes_le    # FOLDERID_Documents
-            guid = GUID.from_buffer_copy(raw)
-            path_ptr = ctypes.c_wchar_p()
-            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(path_ptr)) == 0:
-                try:
-                    return Path(path_ptr.value)
-                finally:
-                    ctypes.windll.ole32.CoTaskMemFree(path_ptr)
-        except Exception:
-            pass
-    return Path.home() / "Documents"
-
-
 def app_dir() -> Path:
-    return documents_dir() / APP_DIR_NAME
+    return app_data_dir()
 
 
 def config_path() -> Path:

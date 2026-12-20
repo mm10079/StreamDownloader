@@ -41,6 +41,7 @@ utils/          console（Rich）、log（訊息 / 詢問）、reporters（loggi
 
 `streamdl_gui/`（獨立套件，只依賴 `streamdl` 的公開 API）：
 ```
+assets/icon.ico 程式圖示（兩個 exe 的檔案圖示、GUI 視窗圖示；setup.py 的 package_data 與 GUI spec 的 datas 帶入）
 app.py          tkinter 視窗：表單 ⇄ Options、進度 Treeview、訊息區、詢問對話框
 runner.py       背景執行緒自己的事件迴圈跑 adownload；事件與詢問經 queue 交給 GUI 執行緒
 config.py       設定檔「文件\StreamDownloader\config.json」（SHGetKnownFolderPath，跟著被移動的文件資料夾）
@@ -67,8 +68,10 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 - **GUI 代碼解鎖**：回溯（`backfill`）與外掛資料夾（`plugins`）預設隱藏，進階設定「解鎖功能…」輸入代碼後才顯示；未解鎖時送出的值一律為預設（關 / 空白）。目的只是避免一般使用者隨手啟用，不是安全機制（CLI 參數仍可用、設定檔可改）。**代碼明文不可寫進 repo**（公開）：程式只存雜湊，測試以 monkeypatch 的測試代碼進行；新增代碼用 `unlock.code_hash()` 算出雜湊加入 `_CODES`。
 - **GUI**：設定檔不寫入明文密碼與網址（`config.NEVER_SAVE`）；使用者勾選「記住密碼」時只存 Windows DPAPI 加密結果（`credentials.password_dpapi`，`streamdl_gui/secret.py`，綁定目前的 Windows 使用者；無法解密時捨棄並提示重新輸入；非 Windows 不提供）；無主控台時（pythonw、視窗版 exe）`_prepare_windowed_process` 讓所有子程序預設 `CREATE_NO_WINDOW`（否則 ffmpeg、chromedriver 會跳出黑色視窗），並把為 None 的 stdout / stderr 導向 devnull。
 - **`--no-media`**：各網站適配器只下載活動資訊與圖片，不檢查購票、不進入直播間（直播間內才有的資料略過），SINGULAR LIVE 不登入、ZAN-LIVE 不開瀏覽器、zaiko 只有電子票券必須登入；播放頁 / 直播間網址（zaiko 除外）會提示改用活動頁網址；結束後不保留瀏覽器。
+- **執行記錄檔**（`--log-file` 預設開，API 預設關）：`Pipeline.run` 開檔（`文件\StreamDownloader\logs\streamdl-*.log`，保留最近 20 份；`utils/paths.app_data_dir()` 與 GUI 設定檔共用），以 contextvar `runlog.CURRENT` 對應本次執行。`Message.push` 時一律寫入（所有等級，與畫面等級無關）；訊息在 `except` 區塊中送出時自動附上完整 traceback，警告 / 錯誤附上程式位置——所以既有的 `except Exception: await log.warning(...)` 不必逐一修改。開頭寫入環境資訊（版本、OS、ffmpeg、Chrome、提取器、遮蔽後的參數），`-v` 時也顯示在畫面。寫入前一律經 `redact.redact_text`：網址帳密、簽章類查詢參數、像簽章的長路徑段、Cookie / Authorization、32 碼 hex 金鑰、電子郵件。失敗或有錯誤時提示記錄檔位置；CLI 未預期的例外也提示。測試以 `tests/conftest.py` 把預設資料夾改到暫存資料夾。
 - **回溯與續傳**：關閉回溯時會移除上次回溯加入的片段；續傳時沿用上次的排序鍵模式，避免同一片段存兩份。
 - **檔案寫入**：片段先寫 `.part` 再改名，存在的檔案必定完整。
+- **傳輸停滯**（`fetcher/httpx_fetcher.py` 的 `StallGuard`）：每 60 秒窗收到少於 64 KiB 就中斷、交給 `fetch_with_retry` 重試（伺服器持續慢慢送少量資料時，httpx 的讀取逾時永遠不會觸發）。**不要改成總時限**：同一個 fetcher 也下載整個媒體檔（`protocol/file`），大檔或慢速網路可以合法地傳很久。迭代時不指定 chunk 大小，否則 httpx 會累積到 chunk 大小才回來，看不到慢速傳輸。
 - **`--no-keep-backup`**：串流成功後才刪除 `backup/{標題}/`（`postprocess/cleanup.py`）。`--decrypt` 時保留 `decrypted/` 與 `*.decrypted.*`；HLS 的 `decrypted/media.m3u8` 以 `../fragments/` 參照 init 與未加密片段，刪除前先移進 `decrypted/` 並改寫參照。沒有合併檔也沒有解密結果時不刪除。長路徑一律以 `\\?\` 操作。
 - **Windows 注意**：ffmpeg 一律以絕對路徑呼叫、不設定工作目錄（標題很長時 `backup/{標題}/decrypted` 超過 260 字元，即使開啟長路徑也無法作為子程序的工作目錄，會導致合併失敗）；網址含 `&` 必須加引號；PowerShell 5.1 傳遞含雙引號的長字串會被切碎，發布說明用 `gh release create --notes-file`；stdin 導向 NUL 時 `isatty()` 仍為 True（`log.ask` 已處理 EOF）；Rich 把寬度不明確的字元（`Ⅳ`、`…` 等）算成 1 格，中日文 cmd 顯示為 2 格，長標題的進度列會換行並在重繪時堆疊，因此進度描述由 `SafeDescriptionColumn` 以保守寬度截斷（`tests/unit/test_progress_width.py`）。
 
@@ -81,7 +84,7 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 
 ## 測試與驗證
 
-- `python -m pytest`：單元與端對端測試（本機模擬伺服器、假瀏覽器、CENC 測試加密器 `tests/unit/cenc_fixture.py`）。2026-12-20 為 **174 passed**。
+- `python -m pytest`：單元與端對端測試（本機模擬伺服器、假瀏覽器、CENC 測試加密器 `tests/unit/cenc_fixture.py`）。2026-12-20 為 **230 passed**。
 - 真實檔案驗證：以 ffmpeg 產生測試資料（`testsrc` + `sine`，`-f hls` 加 `-hls_key_info_file`、`-f dash -use_template 1 -use_timeline 1`），以 cenc_fixture 加密成 cenc / cbcs 版本，再用本機 HTTP 伺服器跑 CLI 或 exe，以 ffprobe 檢查時長、framemd5 比對。
 - 驗證 exe 時把 ffmpeg 從 PATH 移除（`PATH=C:\Windows\System32;C:\Windows`），確認使用的是內嵌版。
 
@@ -101,7 +104,7 @@ python -m pip wheel . --no-deps -w dist                   # → dist/streamdl-<�
 
 ## 目前狀態（2026-12-20）
 
-分支 `feature/gui`：簡易 GUI（`streamdl_gui/`，含 DPAPI 記住密碼）、`ask_handler`、外掛改由 `--plugins` 指定、進度列寬度修正、SINGULAR LIVE 演出者圖片、除錯參數 `-v/--verbose`（CLI 切換 RichPusher 為 DEBUG；GUI 未勾選時隱藏 DEBUG 訊息）。`--log-file`（預設開）/ `--log-dir` 參數已加入但**尚未實作**，下一步是全面的記錄處理：每次執行寫 DEBUG 記錄檔（預設 `文件\StreamDownloader\logs`，輪替保留最近數份）、`-v` 開頭印出環境資訊、例外保留完整 traceback、遮蔽密碼 / cookies / 金鑰 / 網址 token、GUI「開啟記錄資料夾」。GUI 已以測試（`tests/unit/test_gui.py`）與本機 HLS 實際下載驗證，GUI exe 已打包（約 126 MB，內嵌 ffmpeg）並確認可啟動、開出視窗；以 exe 實際下載與視窗外觀尚未驗證。
+分支 `feature/gui`：簡易 GUI（`streamdl_gui/`，含 DPAPI 記住密碼）、`ask_handler`、外掛改由 `--plugins` 指定、進度列寬度修正、SINGULAR LIVE 演出者圖片、除錯參數 `-v/--verbose`（CLI 切換 RichPusher 為 DEBUG；GUI 未勾選時隱藏 DEBUG 訊息）。執行記錄檔（`utils/runlog.py`、`utils/redact.py`，見「重要設計原則」）。GUI 已以測試（`tests/unit/test_gui.py`）與本機 HLS 實際下載驗證，GUI exe 已打包（約 126 MB，內嵌 ffmpeg）並確認可啟動、開出視窗；以 exe 實際下載與視窗外觀尚未驗證。
 
 已發布 v0.5.6。相較 v0.5.5：
 - `--no-media`：各網站只下載活動資訊與圖片，不需購票、不進入直播間，結束後不保留瀏覽器（見上方「重要設計原則」；測試 `test_no_media_*`）

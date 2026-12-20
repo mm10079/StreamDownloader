@@ -12,6 +12,7 @@ setup(
     long_description=Path("README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
     packages=find_packages(include=["streamdl", "streamdl.*", "streamdl_gui", "streamdl_gui.*"]),
+    package_data={"streamdl_gui": ["assets/*.ico"]},
     python_requires=">=3.11",
     install_requires=[
         "pydantic>=2.0",

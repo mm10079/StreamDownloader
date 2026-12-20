@@ -25,6 +25,7 @@ a = Analysis(
     ["streamdl_gui/__main__.py"],
     pathex=["."],
     binaries=[(ffmpeg, ".")] if ffmpeg else [],
+    datas=[("streamdl_gui/assets/icon.ico", "streamdl_gui/assets")],     # 視窗左上角與工作列圖示
     # 提取器以 pkgutil 動態載入、Fetcher / Protocol 為延遲匯入，必須明確收集
     hiddenimports=collect_submodules("streamdl") + collect_submodules("streamdl_gui")
                   + collect_submodules("rich._unicode_data"),
@@ -40,6 +41,7 @@ exe = EXE(
     a.datas,
     [],
     name="StreamDownloaderGUI",
+    icon="streamdl_gui/assets/icon.ico",
     console=False,
     upx=False,
 )

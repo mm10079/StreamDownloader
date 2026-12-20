@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from .core.options import Options
 from .core.pipeline import Pipeline
-from .utils import log
+from .utils import log, runlog
 from .utils.console import LogLevel, Message, RichPusher
 
 SHORT = {"output": "-o", "title": "-t", "quality": "-q", "fetcher": "-f", "verbose": "-v"}
@@ -89,6 +89,8 @@ def main(argv: Optional[list[str]] = None) -> None:
         code = 130
     except Exception as e:
         print(f"發生未預期的錯誤：{type(e).__name__}: {e}")
+        if runlog.LAST_PATH:
+            print(f"詳細記錄（含完整錯誤追蹤）：{runlog.LAST_PATH}（回報問題時請附上）")
     if _launched_by_double_click(argv):
         try:
             input("\n按 Enter 關閉視窗…")

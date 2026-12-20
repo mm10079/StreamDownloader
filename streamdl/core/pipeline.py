@@ -16,7 +16,7 @@ from ..postprocess import merge_playlist
 from ..postprocess.cleanup import has_decrypted, remove_backup
 from ..protocol import StreamContext, StreamError, StreamResult, protocol_for
 from ..session import SessionManager
-from ..utils import log
+from ..utils import log, runlog
 from ..utils.paths import StreamPaths, sanitize_filename, sniff_extension
 from .models import AttachmentKind, AttachmentSpec, MediaJob, StreamSpec
 from .options import Options
@@ -46,6 +46,44 @@ class Pipeline:
         self.last_error: Optional[str] = None
 
     async def run(self, url: str) -> DownloadResult:
+        """執行一次下載；期間所有訊息另外寫入記錄檔（--log-file）"""
+        run_log = await asyncio.to_thread(runlog.open_run, self.options)
+        token = runlog.CURRENT.set(run_log)
+        try:
+            if run_log is not None:
+                await self._log_environment(run_log)
+            result = await self._run(url)
+            if run_log is not None:
+                result.log_file = run_log.path
+                run_log.raw(f"結果：{'成功' if result.ok else '未完成'}；警告 {run_log.warnings}、錯誤 {run_log.errors}")
+                if not result.ok or run_log.errors:
+                    await log.info(f"詳細記錄：{run_log.path}（回報問題時請附上）")
+            return result
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            if run_log is not None:
+                run_log.write("WARNING", "已中斷")
+            raise
+        except BaseException as e:
+            runlog.write_exception("未預期的錯誤", e)
+            raise
+        finally:
+            runlog.CURRENT.reset(token)
+            if run_log is not None:
+                run_log.close()
+
+    async def _log_environment(self, run_log: "runlog.RunLog") -> None:
+        try:
+            lines = await asyncio.to_thread(runlog.environment, self.options)
+        except Exception as e:
+            run_log.write("WARNING", "讀取環境資訊失敗", exc=e)
+            return
+        if self.options.verbose:
+            for line in lines:
+                await log.debug(line)       # 也寫入記錄檔
+        else:
+            run_log.raw("\n".join(lines))
+
+    async def _run(self, url: str) -> DownloadResult:
         try:
             job = await self.extract(url)
             if job is None:
