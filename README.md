@@ -40,6 +40,21 @@ pip install "streamdl[browser] @ git+https://github.com/mm10079/StreamDownloader
 
 會詢問網址；直接按 Enter 則開啟瀏覽器，自行前往播放頁面。結束後按 Enter 關閉視窗。
 
+### 圖形介面（GUI）
+
+不想寫 .bat / .cmd 時可使用簡易圖形介面：
+
+```bash
+streamdl-gui            # pip 安裝後
+python -m streamdl_gui  # 或從原始碼執行
+```
+
+- 填入網址、勾選常用選項後按「開始下載」；網址留空則開啟瀏覽器監控
+- 帳密、是否下載偵測到的串流等詢問以對話框顯示
+- 「停止」：停止追蹤直播並完成進行中的下載；再按一次強制停止（之後可續傳）
+- 設定自動存到 `文件\StreamDownloader\config.json`，下次開啟時帶入
+- 密碼預設不儲存；勾選「記住密碼」時以 Windows 帳號加密（DPAPI）後存入設定檔，只有同一台電腦的同一個 Windows 使用者能解開。取消勾選即刪除
+
 ### 命令列
 
 ```bash
@@ -149,6 +164,7 @@ StreamDownloader.exe "https://example.com/manifest.mpd" --key KID:KEY
 | `--decrypt` / `--no-decrypt` | 關 | 下載中同步解密 HLS AES-128 片段 |
 | `--key` | | 解密金鑰 `KID:KEY` 或 `KEY`，或金鑰檔路徑；多組以逗號分隔 |
 | `--merge` / `--no-merge` | 開 | 完成後以 ffmpeg 合併 |
+| `--keep-backup` / `--no-keep-backup` | 開 | 保留 `backup/`（原始片段、播放清單、續傳進度）。關閉時在串流成功完成後刪除；有 `--decrypt` 時保留解密後的檔案（`decrypted/`），其餘刪除。沒有合併也沒有解密結果時不會刪除 |
 | `--ffmpeg` | ffmpeg | ffmpeg 路徑（exe 版已內嵌） |
 | `--live-idle-limit` | 10 | 直播連續幾次沒有新片段就視為結束 |
 | `--live-error-limit` | 10 | 連續幾次讀取播放清單失敗就視為結束 |
@@ -163,6 +179,9 @@ StreamDownloader.exe "https://example.com/manifest.mpd" --key KID:KEY
 | `--headless` / `--no-headless` | 關 | 瀏覽器無頭模式（需要手動登入或操作時無效） |
 | `--keep-browser` / `--no-keep-browser` | 開 | 全部任務結束後保持瀏覽器開啟，按 Enter 才關閉 |
 | `--aria2-rpc` / `--aria2-secret` | | aria2 RPC 位址與密鑰（需先啟動 `aria2c --enable-rpc`） |
+| `-v` / `--verbose` | 關 | 顯示詳細的除錯訊息（含程式位置），回報問題時請開啟 |
+| `--log-file` / `--no-log-file` | 開 | 每次執行寫一份詳細記錄檔（含除錯訊息與完整錯誤追蹤），保留最近 20 份；密碼、cookies、金鑰、網址中的簽章會先遮蔽 |
+| `--log-dir` | `文件\StreamDownloader\logs` | 記錄檔資料夾 |
 
 ## 輸出資料夾結構
 
@@ -172,7 +191,7 @@ downloads/
 └── backup/標題/                下載的片段與續傳進度
 ```
 
-確認合併結果無誤後，`backup/` 可以刪除。
+確認合併結果無誤後，`backup/` 可以刪除；或加上 `--no-keep-backup` 在成功完成後自動刪除（失敗或未完成時保留，以便續傳）。
 
 <details>
 <summary>backup 資料夾詳細內容</summary>

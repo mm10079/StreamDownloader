@@ -25,6 +25,9 @@ class SingularUrls:
     def available_tickets(self, limit: int = 200) -> str:
         return f"{self.domain}/{self.lang}/api/mypage/available-tickets?limit={limit}&scope=watchable"
 
+    def performer_image(self, performer_id: str) -> str:
+        return f"{self.domain}/static/performer/{performer_id}"
+
     def uliza_params(self, uliza_content_id: str) -> str:
         return self.uliza.format(name=uliza_content_id)
 

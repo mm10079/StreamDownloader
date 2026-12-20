@@ -40,6 +40,7 @@ exe = EXE(
     a.datas,
     [],
     name="StreamDownloader",
+    icon="streamdl_gui/assets/icon.ico",
     console=True,
     upx=False,
 )

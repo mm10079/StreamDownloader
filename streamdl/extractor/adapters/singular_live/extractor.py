@@ -10,7 +10,7 @@
    → 讀取 ULIZA 播放器參數 → 取得 master playlist
 5. 附件（與 ZAN-LIVE 相同的布局，放在每個內容的資料夾）：
    {內容名稱}/
-   ├── images/                 cover、poster、seekpreview_*、slides/（章節截圖）
+   ├── images/                 cover、poster、seekpreview_*、slides/（章節截圖）、performers/（演出者）
    └── web info/
        ├── tickets/            uliza_params.json
        └── attachments/        event.json（data-event）
@@ -417,8 +417,10 @@ class SingularLiveExtractor(InfoExtractor):
         )
 
         layout = Layout(Path(name))
-        attachments = [AttachmentSpec(kind=AttachmentKind.JSON, path=layout.tickets / "uliza_params.json", data=params)]
-        if ctx.options.attachment:
+        attachments: list[AttachmentSpec] = []
+        if ctx.options.attachment:      # 與 ZAN-LIVE 相同：--no-attachment 時 JSON 與圖片都不存
+            attachments.append(AttachmentSpec(kind=AttachmentKind.JSON, path=layout.tickets / "uliza_params.json",
+                                              data=params))
             attachments += layout.image(urls, info.poster, "poster", session.id)
             for i, slide in enumerate(info.slides, start=1):
                 attachments += layout.image(urls, slide, f"{i:03d}", session.id, layout.slides)
@@ -433,10 +435,11 @@ class SingularLiveExtractor(InfoExtractor):
     @staticmethod
     def _event_attachments(layout: "Layout", event: dict, html: str, urls: SingularUrls, session_id: str,
                            opts) -> list[AttachmentSpec]:
-        items = [AttachmentSpec(kind=AttachmentKind.JSON, path=layout.attachments / "event.json", data=event)]
-        if opts.attachment:
-            items += layout.image(urls, pages.og(html, "image"), "cover", session_id)
-        return items
+        if not opts.attachment:
+            return []
+        return [AttachmentSpec(kind=AttachmentKind.JSON, path=layout.attachments / "event.json", data=event),
+                *layout.image(urls, pages.og(html, "image"), "cover", session_id),
+                *layout.performers(urls, event, session_id)]
 
 
 class Layout:
@@ -448,6 +451,22 @@ class Layout:
         self.slides = self.images / "slides"
         self.tickets = root / "web info" / "tickets"
         self.attachments = root / "web info" / "attachments"
+
+    def performers(self, urls: SingularUrls, event: dict, session_id: str) -> list[AttachmentSpec]:
+        """演出者圖片 static/performer/{id} → images/performers/{名稱}（網址沒有副檔名，下載後依檔頭補上）"""
+        items: list[AttachmentSpec] = []
+        used: set[str] = set()
+        for performer in event.get("performers") or []:
+            pid = str(performer.get("id") or "").strip() if isinstance(performer, dict) else ""
+            if not pid:
+                continue
+            name = sanitize_filename(pages.performer_name(performer) or pid)
+            if name in used:            # 同名時加上 id 避免互相覆蓋
+                name = f"{name}_{pid[:8]}"
+            used.add(name)
+            items.append(AttachmentSpec(kind=AttachmentKind.URL, path=self.images / "performers" / name,
+                                        url=urls.performer_image(pid), session_id=session_id))
+        return items
 
     def image(self, urls: SingularUrls, url: Optional[str], stem: str, session_id: str,
               folder: Optional[Path] = None) -> list[AttachmentSpec]:

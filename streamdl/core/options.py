@@ -38,6 +38,8 @@ class Options(BaseModel):
                                               "也可填金鑰檔路徑（每行一組，可混用 hex / UUID / base64 / ClearKey JSON / 16 bytes 二進位）。"
                                               "不確定哪一組正確時可全部列出，會依 KID 對應或以實際片段試解自動選出")
     merge: bool = Field(default=True, description="完成後以 ffmpeg 合併")
+    keep_backup: bool = Field(default=True, description="保留 backup 資料夾（原始片段、播放清單、續傳狀態）。"
+                                                         "關閉時在串流成功完成後刪除；有開啟同步解密（--decrypt）時保留解密後的檔案")
     ffmpeg: str = Field(default="ffmpeg", description="ffmpeg 路徑（exe 版已內嵌）")
 
     # 直播監控
@@ -57,6 +59,12 @@ class Options(BaseModel):
     attachment: bool = Field(default=True, description="下載附件（留言、禮物、票券資訊、圖片等）")
     skip: str = Field(default="", description="略過的網址或 ID，以逗號分隔")
     wait: bool = Field(default=True, description="直播尚未開始時等待開播")
+    plugins: str = Field(default="", description="外部外掛資料夾（載入其中名稱以 streamdl_ 開頭的套件），多個以分號 ; 分隔")
+
+    # 除錯 / 記錄
+    verbose: bool = Field(default=False, description="在畫面顯示詳細的除錯訊息（含程式位置），回報問題時請開啟")
+    log_file: bool = Field(default=True, description="每次執行寫入詳細記錄檔（含完整錯誤追蹤，密碼等敏感資訊會遮蔽），回報問題時請附上")
+    log_dir: str = Field(default="", description="記錄檔資料夾，預設為「文件\\StreamDownloader\\logs」")
 
     # 瀏覽器
     browser: Literal["auto", "always", "never"] = Field(
@@ -74,6 +82,14 @@ class Options(BaseModel):
     def _normalize_profile(cls, value: str) -> str:
         return "" if value.strip().lower() in ("", "none", "temp") else value
 
+    @field_validator("plugins", mode="before")
+    @classmethod
+    def _join_plugins(cls, value):
+        """API / GUI 可直接傳入資料夾清單"""
+        if isinstance(value, (list, tuple)):
+            return ";".join(str(v) for v in value)
+        return str(value) if isinstance(value, Path) else value
+
     @field_validator("key")
     @classmethod
     def _normalize_key(cls, value: str) -> str:
@@ -89,6 +105,10 @@ class Options(BaseModel):
     def key_map(self) -> dict[str, str]:
         """{kid: key}；未指定 KID 的金鑰放在 "" """
         return dict(self.key_list)
+
+    @property
+    def plugin_dirs(self) -> list[Path]:
+        return [Path(p.strip().strip('"')) for p in self.plugins.split(";") if p.strip().strip('"')]
 
     @property
     def skip_set(self) -> set[str]:

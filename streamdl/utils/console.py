@@ -1,13 +1,18 @@
 import os
 import inspect
+import sys
+import unicodedata
 from contextvars import ContextVar
 from enum import Enum
 from typing import Optional, Union, ClassVar
 from pydantic import BaseModel
+from rich.console import Console
 from rich.progress import (
-    Progress, SpinnerColumn, TextColumn, BarColumn, TaskID,
+    Progress, ProgressColumn, SpinnerColumn, BarColumn, TaskID,
     MofNCompleteColumn, TimeElapsedColumn, TimeRemainingColumn
 )
+from rich.table import Column
+from rich.text import Text
 from abc import ABC, abstractmethod
 
 class MessageType(str, Enum):
@@ -233,6 +238,50 @@ class Message(BaseModel):
         if pusher.loglevel == LogLevel.DEBUG:
             self.capture_caller_frame()
         await pusher.push(self)
+        from . import runlog
+        runlog.record(self)     # 記錄檔：所有等級，在 except 區塊中時附上 traceback
+
+
+def display_width(text: str) -> int:
+    """保守估計終端機顯示寬度：寬度不明確的字元（Ⅳ、…、①、○ 等）以 2 格計算。
+
+    Rich 把這類字元算成 1 格，但中日文語系的 cmd / PowerShell 會顯示成 2 格，
+    進度列因此超出視窗寬度而換行，重繪時舊行殘留，畫面不斷堆疊。"""
+    width = 0
+    for ch in text:
+        if unicodedata.combining(ch):
+            continue
+        width += 2 if unicodedata.east_asian_width(ch) in ("W", "F", "A") else 1
+    return width
+
+
+def truncate_display(text: Text, max_width: int) -> Text:
+    """依 display_width 截斷，超出時以 ... 結尾（不用「…」：它本身就是寬度不明確的字元）"""
+    if display_width(text.plain) <= max_width:
+        return text
+    budget, cut = max_width - 3, 0
+    for i, ch in enumerate(text.plain):
+        budget -= display_width(ch)
+        if budget < 0:
+            break
+        cut = i + 1
+    result = text[:cut]
+    result.append("...")
+    return result
+
+
+class SafeDescriptionColumn(ProgressColumn):
+    """進度描述欄：依視窗寬度扣除其他欄位後截斷，確保整行不超過一行"""
+    # 轉圈 1 + 進度條 32 + 片段數 + 已用 / 剩餘時間 + 欄位間距，再留一些餘裕
+    RESERVED = 1 + 32 + 13 + 8 + 8 + 6 + 4
+
+    def __init__(self, console: Console):
+        super().__init__(table_column=Column(no_wrap=True, overflow="crop"))
+        self.console = console
+
+    def render(self, task) -> Text:
+        text = Text.from_markup(task.description, style="progress.description")
+        return truncate_display(text, max(10, self.console.width - self.RESERVED))
 
 
 class RichPusher(BasePusher):
@@ -243,14 +292,17 @@ class RichPusher(BasePusher):
     def get_progress(cls) -> Progress:
         """惰性點火：第一次需要用 UI 時，自動啟動 Rich Progress"""
         if cls._progress is None:
+            console = Console()
             cls._progress = Progress(
-                SpinnerColumn(),
-                TextColumn("[progress.description]{task.description}"),
-                BarColumn(bar_width=None),
+                SpinnerColumn("line"),      # ASCII 轉圈：cmd 預設字型沒有點字符號，會顯示成方框
+                SafeDescriptionColumn(console),
+                BarColumn(bar_width=32),
                 MofNCompleteColumn(),   # 片段數；直播時總數會持續增加
                 TimeElapsedColumn(),
                 TimeRemainingColumn(),
-                disable=False,
+                console=console,
+                refresh_per_second=4,
+                disable=not sys.stdout.isatty(),
             )
             cls._progress.start() 
         return cls._progress

@@ -1,6 +1,7 @@
 """console.Message 的簡寫，讓業務程式碼只需要 `await log.info(...)`"""
 from contextvars import ContextVar
-from typing import Optional
+from dataclasses import dataclass
+from typing import Awaitable, Callable, Literal, Optional
 
 from rich.markup import escape
 
@@ -56,6 +57,20 @@ class Progress:
 # None：依 stdin 是否為終端機判斷；True / False：強制（API 預設 False）
 INTERACTIVE: ContextVar[Optional[bool]] = ContextVar("streamdl_interactive", default=None)
 
+@dataclass
+class AskRequest:
+    """交給 ASK_HANDLER 的詢問（GUI 等前端以對話框回答）"""
+    prompt: str
+    secret: bool = False                        # 密碼：輸入時不顯示
+    default: str = ""
+    kind: Literal["text", "confirm"] = "text"   # confirm：回答 "y" / "n"
+
+
+# 設定後 ask() 改由此函式回答（回傳 None 視為使用預設值），不讀取終端機
+AskHandler = Callable[[AskRequest], Awaitable[Optional[str]]]
+ASK_HANDLER: ContextVar[Optional[AskHandler]] = ContextVar("streamdl_ask_handler", default=None)
+
+
 def interactive() -> bool:
     """是否可以在終端機詢問使用者；API 呼叫時預設關閉（INTERACTIVE），避免卡住呼叫端"""
     import sys
@@ -65,7 +80,28 @@ def interactive() -> bool:
     return bool(sys.stdin) and sys.stdin.isatty()
 
 
-async def ask(prompt: str, secret: bool = False, default: str = "", stop=None) -> str:
+async def _ask_handler(handler: AskHandler, request: AskRequest, stop) -> str:
+    import asyncio
+    answer = asyncio.ensure_future(handler(request))
+    waiters = {answer}
+    stop_task = asyncio.ensure_future(stop.wait()) if stop is not None else None
+    if stop_task:
+        waiters.add(stop_task)
+    try:
+        await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        if stop_task:
+            stop_task.cancel()
+    if not answer.done():
+        answer.cancel()
+        return request.default
+    if answer.cancelled() or answer.exception() is not None or answer.result() is None:
+        return request.default
+    return answer.result().strip() or request.default
+
+
+async def ask(prompt: str, secret: bool = False, default: str = "", stop=None, *,
+              kind: Literal["text", "confirm"] = "text") -> str:
     """在終端機詢問。先暫停 Rich 的進度畫面，否則畫面重繪會蓋掉提示（getpass 在 Windows 直接寫入主控台）。
 
     - 非互動環境回傳 default
@@ -79,6 +115,8 @@ async def ask(prompt: str, secret: bool = False, default: str = "", stop=None) -
 
     if not interactive():
         return default
+    if (handler := ASK_HANDLER.get()) is not None:
+        return await _ask_handler(handler, AskRequest(prompt.strip(), secret, default, kind), stop)
     await RichPusher.shutdown()     # 下次輸出 log 時會自動重新啟動
     reader = getpass.getpass if secret else input
     loop = asyncio.get_running_loop()
@@ -111,6 +149,10 @@ async def ask(prompt: str, secret: bool = False, default: str = "", stop=None) -
 
 
 async def confirm(prompt: str, default: bool = True) -> bool:
-    hint = "[Y/n]" if default else "[y/N]"
-    answer = await ask(f"{prompt} {hint} ", default="y" if default else "n")
+    default_answer = "y" if default else "n"
+    if ASK_HANDLER.get() is not None:
+        answer = await ask(prompt, default=default_answer, kind="confirm")
+    else:
+        hint = "[Y/n]" if default else "[y/N]"
+        answer = await ask(f"{prompt} {hint} ", default=default_answer)
     return answer.lower().startswith("y")

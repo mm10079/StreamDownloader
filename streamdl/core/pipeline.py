@@ -10,12 +10,13 @@ import traceback
 from pathlib import Path
 from typing import Optional
 
-from ..extractor import ExtractContext, LOAD_ERRORS, find_extractor
+from ..extractor import ExtractContext, LOAD_ERRORS, find_extractor, load_plugins
 from ..fetcher import FetchRequest, create_fetcher, fetch_with_retry
 from ..postprocess import merge_playlist
+from ..postprocess.cleanup import has_decrypted, remove_backup
 from ..protocol import StreamContext, StreamError, StreamResult, protocol_for
 from ..session import SessionManager
-from ..utils import log
+from ..utils import log, runlog
 from ..utils.paths import StreamPaths, sanitize_filename, sniff_extension
 from .models import AttachmentKind, AttachmentSpec, MediaJob, StreamSpec
 from .options import Options
@@ -45,6 +46,44 @@ class Pipeline:
         self.last_error: Optional[str] = None
 
     async def run(self, url: str) -> DownloadResult:
+        """執行一次下載；期間所有訊息另外寫入記錄檔（--log-file）"""
+        run_log = await asyncio.to_thread(runlog.open_run, self.options)
+        token = runlog.CURRENT.set(run_log)
+        try:
+            if run_log is not None:
+                await self._log_environment(run_log)
+            result = await self._run(url)
+            if run_log is not None:
+                result.log_file = run_log.path
+                run_log.raw(f"結果：{'成功' if result.ok else '未完成'}；警告 {run_log.warnings}、錯誤 {run_log.errors}")
+                if not result.ok or run_log.errors:
+                    await log.info(f"詳細記錄：{run_log.path}（回報問題時請附上）")
+            return result
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            if run_log is not None:
+                run_log.write("WARNING", "已中斷")
+            raise
+        except BaseException as e:
+            runlog.write_exception("未預期的錯誤", e)
+            raise
+        finally:
+            runlog.CURRENT.reset(token)
+            if run_log is not None:
+                run_log.close()
+
+    async def _log_environment(self, run_log: "runlog.RunLog") -> None:
+        try:
+            lines = await asyncio.to_thread(runlog.environment, self.options)
+        except Exception as e:
+            run_log.write("WARNING", "讀取環境資訊失敗", exc=e)
+            return
+        if self.options.verbose:
+            for line in lines:
+                await log.debug(line)       # 也寫入記錄檔
+        else:
+            run_log.raw("\n".join(lines))
+
+    async def _run(self, url: str) -> DownloadResult:
         try:
             job = await self.extract(url)
             if job is None:
@@ -69,6 +108,9 @@ class Pipeline:
 
     # ---------------- 解析 ----------------
     async def extract(self, url: str) -> Optional[MediaJob]:
+        if self.options.plugin_dirs:
+            for err in load_plugins(self.options.plugin_dirs):
+                await log.warning(err)
         extractor = find_extractor(url)
         for name, err in LOAD_ERRORS.items():
             await log.debug(f"提取器載入失敗 {name}: {err}")
@@ -146,7 +188,24 @@ class Pipeline:
         outcome.ok = ok
         if ok and result.output and result.output.exists():
             outcome.output = result.output
+        if ok and not self.options.keep_backup and backup.exists():
+            await self._remove_backup(stream, backup, outcome)
         return outcome
+
+    async def _remove_backup(self, stream: StreamSpec, backup: Path, outcome: StreamOutcome) -> None:
+        """--no-keep-backup：成功完成後刪除備份；開啟同步解密時保留解密結果。
+        沒有合併後的檔案、也沒有解密結果時不刪除（否則會失去全部內容）"""
+        keep_decrypted = self.options.decrypt and await asyncio.to_thread(has_decrypted, backup)
+        if outcome.output is None and not keep_decrypted:
+            await log.warning(f"[{stream.title}] 沒有合併後的檔案，保留備份：{backup}")
+            return
+        try:
+            kept = await asyncio.to_thread(remove_backup, backup, keep_decrypted)
+        except OSError as e:
+            await log.warning(f"[{stream.title}] 刪除備份失敗（{e}），請手動刪除：{backup}")
+            return
+        outcome.backup = backup if kept else None
+        await log.info(f"[{stream.title}] 已刪除備份" + ("，保留解密後的檔案" if kept else ""))
 
     async def _download_attachments(self, items: list[AttachmentSpec], output_dir: Path) -> list[AttachmentOutcome]:
         async def one(item: AttachmentSpec) -> AttachmentOutcome:

@@ -78,3 +78,40 @@ class StreamPaths:
         if decrypted:
             self.decrypted.mkdir(parents=True, exist_ok=True)
         return self
+
+
+APP_DIR_NAME = "StreamDownloader"
+
+
+def documents_dir() -> Path:
+    """使用者的「文件」資料夾；Windows 以系統 API 取得實際位置（被移到其他磁碟或 OneDrive 時跟著移動）"""
+    import sys
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            from uuid import UUID
+
+            class GUID(ctypes.Structure):
+                _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                            ("Data3", wintypes.WORD), ("Data4", wintypes.BYTE * 8)]
+
+            guid = GUID.from_buffer_copy(UUID("{FDD39AD0-238F-46AF-ADB4-6C85480369C7}").bytes_le)  # FOLDERID_Documents
+            path_ptr = ctypes.c_wchar_p()
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(path_ptr)) == 0:
+                try:
+                    return Path(path_ptr.value)
+                finally:
+                    ctypes.windll.ole32.CoTaskMemFree(path_ptr)
+        except Exception:
+            pass
+    return Path.home() / "Documents"
+
+
+def app_data_dir() -> Path:
+    """使用者看得到的程式資料夾：文件\\StreamDownloader（GUI 設定檔、記錄檔）"""
+    return documents_dir() / APP_DIR_NAME
+
+
+def default_log_dir() -> Path:
+    return app_data_dir() / "logs"
