@@ -38,6 +38,8 @@ class Options(BaseModel):
                                               "也可填金鑰檔路徑（每行一組，可混用 hex / UUID / base64 / ClearKey JSON / 16 bytes 二進位）。"
                                               "不確定哪一組正確時可全部列出，會依 KID 對應或以實際片段試解自動選出")
     merge: bool = Field(default=True, description="完成後以 ffmpeg 合併")
+    keep_backup: bool = Field(default=True, description="保留 backup 資料夾（原始片段、播放清單、續傳狀態）。"
+                                                         "關閉時在串流成功完成後刪除；有開啟同步解密（--decrypt）時保留解密後的檔案")
     ffmpeg: str = Field(default="ffmpeg", description="ffmpeg 路徑（exe 版已內嵌）")
 
     # 直播監控

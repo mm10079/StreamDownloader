@@ -193,6 +193,7 @@ def test_form_defaults_build_valid_options(app):
 
 
 def test_form_saves_without_password(app, tmp_path):
+    app.unlocked.update({"backfill", "plugins"})
     app.vars["backfill"].set(True)
     app.vars["plugins"].set(r"D:\外掛")
     app.password_var.set("secret")
@@ -288,3 +289,62 @@ def test_gui_hides_debug_unless_verbose(app):
     assert "除錯B" in log_text()
     options = app.form_options()
     assert options["verbose"] is True and options["log_file"] is True
+
+
+# ---------------- 代碼解鎖 ----------------
+# 測試不使用正式代碼（repo 公開）：以測試用代碼取代雜湊表
+from streamdl_gui import unlock
+
+TEST_CODE = "測試代碼"
+
+
+@pytest.fixture
+def test_codes(monkeypatch):
+    monkeypatch.setattr(unlock, "_CODES", {unlock.code_hash(TEST_CODE): ("backfill", "plugins")})
+
+
+def test_unlock_codes(test_codes):
+    assert unlock.features_for(f"  {TEST_CODE} ") == ("backfill", "plugins")
+    assert unlock.features_for("錯誤") == ()
+    assert unlock.known(["backfill", "nope", 3, "plugins"]) == ["backfill", "plugins"]
+
+
+def test_real_codes_are_hashes_only():
+    assert set(unlock.FEATURES) == {"backfill", "plugins"}
+    assert all(len(h) == 64 for h in unlock._CODES)
+    assert {f for fs in unlock._CODES.values() for f in fs} == {"backfill", "plugins"}
+
+
+def test_config_unlocked_roundtrip(tmp_path):
+    path = tmp_path / "config.json"
+    config.save({"options": {}, "unlocked": ["plugins", "bogus"]}, path)
+    assert json.loads(path.read_text(encoding="utf-8"))["unlocked"] == ["plugins"]
+    assert config.load(path)["unlocked"] == ["plugins"]
+
+
+def test_locked_features_hidden_and_forced_off(app):
+    assert app.is_locked("backfill") and app.is_locked("plugins")
+    assert not app.check_widgets["backfill"].winfo_manager()
+    assert all(not w.winfo_manager() for w in app.plugin_widgets)
+    app.vars["backfill"].set(True)              # 例如設定檔被手動改成 true
+    app.vars["plugins"].set(r"D:\外掛")
+    options = app.form_options()
+    assert options["backfill"] is False and options["plugins"] == ""
+
+
+def test_unlock_dialog_flow(app, test_codes, monkeypatch, tmp_path):
+    from streamdl_gui import app as app_mod
+    answers = iter(["錯的", TEST_CODE])
+    shown = []
+    monkeypatch.setattr(app_mod.simpledialog, "askstring", lambda *a, **k: next(answers))
+    monkeypatch.setattr(app_mod.messagebox, "showerror", lambda *a, **k: shown.append(("error", a[1])))
+    monkeypatch.setattr(app_mod.messagebox, "showinfo", lambda *a, **k: shown.append(("info", a[1])))
+    app._unlock()
+    assert shown[-1] == ("error", "代碼不正確") and app.is_locked("backfill")
+    app._unlock()
+    assert shown[-1][0] == "info" and not app.is_locked("backfill") and not app.is_locked("plugins")
+    assert app.check_widgets["backfill"].winfo_manager() == "grid"
+    raw = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert raw["unlocked"] == ["backfill", "plugins"]
+    app.vars["backfill"].set(True)
+    assert app.form_options()["backfill"] is True

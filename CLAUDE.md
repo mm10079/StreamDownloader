@@ -45,6 +45,7 @@ app.py          tkinter 視窗：表單 ⇄ Options、進度 Treeview、訊息�
 runner.py       背景執行緒自己的事件迴圈跑 adownload；事件與詢問經 queue 交給 GUI 執行緒
 config.py       設定檔「文件\StreamDownloader\config.json」（SHGetKnownFolderPath，跟著被移動的文件資料夾）
 secret.py       記住密碼的加密 / 解密（DPAPI，ctypes 呼叫 CryptProtectData）
+unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存代碼的 SHA-256；已解鎖清單存在設定檔 `unlocked`
 ```
 
 詳細設計見 `docs/架構設計.md`；使用說明見 `README.md`。
@@ -63,10 +64,12 @@ secret.py       記住密碼的加密 / 解密（DPAPI，ctypes 呼叫 CryptProt
 - **zaiko**：Inertia.js 網站，活動資料在 `<script data-page="app">` 的 `props.event`；user / viewer 為 deferredProps，以 partial reload（`X-Inertia-Partial-Data: user,viewer`）在瀏覽器內讀取來判斷登入。登入頁 `{子網域}.zaiko.io/login` 有 Cloudflare 驗證：只在 `cf-turnstile-response` 有值（驗證自然通過或使用者勾選）後才送出。直播間網址為 `zaiko.io/event/{活動}/stream/{票券}/{場次}`（名稱取自活動資料 `event.name` / `streams[].name` 或票券資訊；讀不到時才改用直播間的 `<title>`（去掉「| ZAIKO LIVE」）與 `h1[data-testid=stream-title]`）：活動頁由 `streams[].ticket_ids` 組出，電子票券頁（`account/eticket/…`）由 `<eticket :ticket-details>` 找出（含開始時間）。直播間的 m3u8 由瀏覽器播放時以 CDP 擷取（不知道播放器 API）；網站不限制同一帳號同時觀看，多場次各開一個瀏覽器同時下載。直播間網址路徑第一段是 CloudFront 簽章 token，播放器會換新（tokengenerate），舊網址失效時由 `Session.renew_url` 向瀏覽器取得新網址。串流每 150 片段（約 5 分鐘）輪替 AES 金鑰，回溯前以片段開頭試解（`_decryptable`）。圖片網址沒有副檔名，下載後依檔頭補上（`utils/paths.sniff_extension`）。
 - **瀏覽器監控**：performance log 看不到跨網站 iframe 與 Web Worker 的請求，因此另以 CDP 自動附加所有目標監聽（`driver/browser/cdp_watch.py`）。
 - **當作套件使用時保持安靜**：import 不註冊 Rich；輸出走 contextvar `CURRENT_PUSHER` → CLI 的 RichPusher → logging（logger `streamdl`，掛 NullHandler）。API 預設不互動（`log.INTERACTIVE`）。前端可傳 `ask_handler`（`log.ASK_HANDLER`，收到 `log.AskRequest`），`log.ask` / `log.confirm` 改由它回答，GUI 以對話框實作。
+- **GUI 代碼解鎖**：回溯（`backfill`）與外掛資料夾（`plugins`）預設隱藏，進階設定「解鎖功能…」輸入代碼後才顯示；未解鎖時送出的值一律為預設（關 / 空白）。目的只是避免一般使用者隨手啟用，不是安全機制（CLI 參數仍可用、設定檔可改）。**代碼明文不可寫進 repo**（公開）：程式只存雜湊，測試以 monkeypatch 的測試代碼進行；新增代碼用 `unlock.code_hash()` 算出雜湊加入 `_CODES`。
 - **GUI**：設定檔不寫入明文密碼與網址（`config.NEVER_SAVE`）；使用者勾選「記住密碼」時只存 Windows DPAPI 加密結果（`credentials.password_dpapi`，`streamdl_gui/secret.py`，綁定目前的 Windows 使用者；無法解密時捨棄並提示重新輸入；非 Windows 不提供）；無主控台時（pythonw、視窗版 exe）`_prepare_windowed_process` 讓所有子程序預設 `CREATE_NO_WINDOW`（否則 ffmpeg、chromedriver 會跳出黑色視窗），並把為 None 的 stdout / stderr 導向 devnull。
 - **`--no-media`**：各網站適配器只下載活動資訊與圖片，不檢查購票、不進入直播間（直播間內才有的資料略過），SINGULAR LIVE 不登入、ZAN-LIVE 不開瀏覽器、zaiko 只有電子票券必須登入；播放頁 / 直播間網址（zaiko 除外）會提示改用活動頁網址；結束後不保留瀏覽器。
 - **回溯與續傳**：關閉回溯時會移除上次回溯加入的片段；續傳時沿用上次的排序鍵模式，避免同一片段存兩份。
 - **檔案寫入**：片段先寫 `.part` 再改名，存在的檔案必定完整。
+- **`--no-keep-backup`**：串流成功後才刪除 `backup/{標題}/`（`postprocess/cleanup.py`）。`--decrypt` 時保留 `decrypted/` 與 `*.decrypted.*`；HLS 的 `decrypted/media.m3u8` 以 `../fragments/` 參照 init 與未加密片段，刪除前先移進 `decrypted/` 並改寫參照。沒有合併檔也沒有解密結果時不刪除。長路徑一律以 `\\?\` 操作。
 - **Windows 注意**：ffmpeg 一律以絕對路徑呼叫、不設定工作目錄（標題很長時 `backup/{標題}/decrypted` 超過 260 字元，即使開啟長路徑也無法作為子程序的工作目錄，會導致合併失敗）；網址含 `&` 必須加引號；PowerShell 5.1 傳遞含雙引號的長字串會被切碎，發布說明用 `gh release create --notes-file`；stdin 導向 NUL 時 `isatty()` 仍為 True（`log.ask` 已處理 EOF）；Rich 把寬度不明確的字元（`Ⅳ`、`…` 等）算成 1 格，中日文 cmd 顯示為 2 格，長標題的進度列會換行並在重繪時堆疊，因此進度描述由 `SafeDescriptionColumn` 以保守寬度截斷（`tests/unit/test_progress_width.py`）。
 
 ## 範圍界線（不要實作）

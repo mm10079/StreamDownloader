@@ -164,6 +164,7 @@ StreamDownloader.exe "https://example.com/manifest.mpd" --key KID:KEY
 | `--decrypt` / `--no-decrypt` | 關 | 下載中同步解密 HLS AES-128 片段 |
 | `--key` | | 解密金鑰 `KID:KEY` 或 `KEY`，或金鑰檔路徑；多組以逗號分隔 |
 | `--merge` / `--no-merge` | 開 | 完成後以 ffmpeg 合併 |
+| `--keep-backup` / `--no-keep-backup` | 開 | 保留 `backup/`（原始片段、播放清單、續傳進度）。關閉時在串流成功完成後刪除；有 `--decrypt` 時保留解密後的檔案（`decrypted/`），其餘刪除。沒有合併也沒有解密結果時不會刪除 |
 | `--ffmpeg` | ffmpeg | ffmpeg 路徑（exe 版已內嵌） |
 | `--live-idle-limit` | 10 | 直播連續幾次沒有新片段就視為結束 |
 | `--live-error-limit` | 10 | 連續幾次讀取播放清單失敗就視為結束 |
@@ -178,6 +179,7 @@ StreamDownloader.exe "https://example.com/manifest.mpd" --key KID:KEY
 | `--headless` / `--no-headless` | 關 | 瀏覽器無頭模式（需要手動登入或操作時無效） |
 | `--keep-browser` / `--no-keep-browser` | 開 | 全部任務結束後保持瀏覽器開啟，按 Enter 才關閉 |
 | `--aria2-rpc` / `--aria2-secret` | | aria2 RPC 位址與密鑰（需先啟動 `aria2c --enable-rpc`） |
+| `-v` / `--verbose` | 關 | 顯示詳細的除錯訊息（含程式位置），回報問題時請開啟 |
 
 ## 輸出資料夾結構
 
@@ -187,7 +189,7 @@ downloads/
 └── backup/標題/                下載的片段與續傳進度
 ```
 
-確認合併結果無誤後，`backup/` 可以刪除。
+確認合併結果無誤後，`backup/` 可以刪除；或加上 `--no-keep-backup` 在成功完成後自動刪除（失敗或未完成時保留，以便續傳）。
 
 <details>
 <summary>backup 資料夾詳細內容</summary>

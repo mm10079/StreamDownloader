@@ -17,18 +17,21 @@ from streamdl import __version__
 from streamdl.core.options import Options
 from streamdl.utils.log import AskRequest
 
-from . import config, secret
+from . import config, secret, unlock
 from .runner import DownloadRunner
 
-# (選項名稱, 顯示名稱)
+# (選項名稱, 顯示名稱, 滑鼠停留時的說明)
 CHECKS = [
-    ("media", "下載影音"),
-    ("attachment", "下載附件（活動資訊、圖片）"),
-    ("backfill", "回溯較早片段"),
-    ("decrypt", "下載中同步解密"),
-    ("merge", "完成後合併"),
-    ("wait", "等待開播"),
+    ("media", "下載影音", "下載影音串流；關閉時只下載活動資訊與圖片"),
+    ("attachment", "下載附件", "活動資訊、票券資訊、圖片等"),
+    ("backfill", "回溯", "嘗試下載播放清單以外、伺服器上仍存在的較早片段"),
+    ("decrypt", "同步解密", "下載中同步解密 AES-128 片段"),
+    ("merge", "合併", "完成後以 ffmpeg 合併成單一檔案"),
+    ("keep_backup", "保留備份", "保留 backup 資料夾（原始片段、續傳進度）；\n"
+                              "關閉時在成功完成後刪除，有開同步解密則保留解密後的檔案"),
+    ("wait", "等待開播", "直播尚未開始時等待開播"),
 ]
+CHECKS_PER_ROW = len(CHECKS)    # 全部排成一列
 ADVANCED = [
     ("proxy", "代理伺服器"),
     ("cookies", "cookies 檔案或字串"),
@@ -56,11 +59,14 @@ class App(tk.Tk):
         self.runner: Optional[DownloadRunner] = None
         self.rows: dict[int, str] = {}      # 進度 id → Treeview item
         self.vars: dict[str, tk.Variable] = {}
+        self.unlocked: set[str] = set(self.settings.get("unlocked") or [])
+        self.check_widgets: dict[str, ttk.Checkbutton] = {}
+        self.plugin_widgets: list[tk.Widget] = []
 
         self.title(f"StreamDownloader {__version__}")
         self.minsize(840, 600)
         geometry = self.settings["window"].get("geometry")
-        self.geometry(geometry if isinstance(geometry, str) else "920x740")
+        self.geometry(geometry if isinstance(geometry, str) else "920x820")
         self._build()
         self._load_into_form()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -110,9 +116,10 @@ class App(tk.Tk):
 
         checks = ttk.Frame(basic)
         checks.grid(row=2, column=0, columnspan=3, sticky="w")
-        for i, (name, label) in enumerate(CHECKS):
+        for name, label, tip in CHECKS:
             self.vars[name] = tk.BooleanVar()
-            ttk.Checkbutton(checks, text=label, variable=self.vars[name]).grid(row=0, column=i, sticky="w", **pad)
+            self.check_widgets[name] = ttk.Checkbutton(checks, text=label, variable=self.vars[name])
+            Tooltip(self.check_widgets[name], tip)
 
         ttk.Label(basic, text="網站帳號").grid(row=3, column=0, sticky="w", **pad)
         account_frame = ttk.Frame(basic)
@@ -128,11 +135,6 @@ class App(tk.Tk):
         ttk.Checkbutton(account_frame, text="記住密碼（以 Windows 帳號加密）" if secret.available() else "記住密碼（此系統不支援）",
                         variable=self.remember_password,
                         state="normal" if secret.available() else "disabled").grid(row=0, column=3, **pad)
-
-        ttk.Label(basic, text="外掛資料夾").grid(row=4, column=0, sticky="w", **pad)
-        self.vars["plugins"] = tk.StringVar()
-        ttk.Entry(basic, textvariable=self.vars["plugins"]).grid(row=4, column=1, sticky="ew", **pad)
-        ttk.Button(basic, text="新增…", command=self._add_plugin_dir).grid(row=4, column=2, **pad)
 
         # --- 進階（可收合）---
         self.advanced_shown = tk.BooleanVar(value=False)
@@ -154,6 +156,16 @@ class App(tk.Tk):
             self.vars[name] = tk.BooleanVar()
             ttk.Checkbutton(debug, text=label, variable=self.vars[name]).pack(side="left", **pad)
         self._path_row(self.advanced, row + 1, "log_dir", "記錄檔資料夾", directory=True)
+        self.vars["plugins"] = tk.StringVar()
+        self.plugin_widgets = [
+            ttk.Label(self.advanced, text="外掛資料夾"),
+            ttk.Entry(self.advanced, textvariable=self.vars["plugins"]),
+            ttk.Button(self.advanced, text="新增…", command=self._add_plugin_dir),
+        ]
+        for col, widget in enumerate(self.plugin_widgets):
+            widget.grid(row=row + 2, column=col, sticky="ew" if col == 1 else "w", **pad)
+        ttk.Button(self.advanced, text="解鎖功能…", command=self._unlock).grid(row=row + 3, column=0, sticky="w", **pad)
+        self._apply_locks()
 
         # --- 進度 ---
         body = ttk.PanedWindow(root, orient="vertical")
@@ -199,6 +211,38 @@ class App(tk.Tk):
             if chosen:
                 self.vars[name].set(str(Path(chosen)))
         ttk.Button(parent, text="瀏覽…", command=browse).grid(row=row, column=2, padx=6, pady=3)
+
+    # ================= 代碼解鎖 =================
+    def is_locked(self, feature: str) -> bool:
+        return feature in unlock.FEATURES and feature not in self.unlocked
+
+    def _apply_locks(self) -> None:
+        """依解鎖狀態顯示 / 隱藏功能"""
+        for widget in self.check_widgets.values():
+            widget.grid_forget()
+        visible = [w for name, w in self.check_widgets.items() if not self.is_locked(name)]
+        for i, widget in enumerate(visible):
+            widget.grid(row=i // CHECKS_PER_ROW, column=i % CHECKS_PER_ROW, sticky="w", padx=6, pady=3)
+        for widget in self.plugin_widgets:
+            if self.is_locked("plugins"):
+                widget.grid_remove()
+            else:
+                widget.grid()
+
+    def _unlock(self) -> None:
+        code = simpledialog.askstring("解鎖功能", "請輸入代碼：", parent=self)
+        if not code:
+            return
+        features = unlock.features_for(code)
+        if not features:
+            messagebox.showerror("解鎖功能", "代碼不正確", parent=self)
+            return
+        new = [f for f in features if f not in self.unlocked]
+        self.unlocked.update(features)
+        self._apply_locks()
+        self.save_settings()
+        names = "、".join(unlock.FEATURES[f] for f in features)
+        messagebox.showinfo("解鎖功能", f"已解鎖：{names}" if new else f"已經解鎖過：{names}", parent=self)
 
     def _toggle_advanced(self) -> None:
         if self.advanced_shown.get():
@@ -253,6 +297,10 @@ class App(tk.Tk):
             options[name] = value
         if options.get("proxy") == "":
             options.pop("proxy")
+        if self.is_locked("backfill"):
+            options["backfill"] = False
+        if self.is_locked("plugins"):
+            options["plugins"] = ""
         if self.password_var.get():
             options["password"] = self.password_var.get()
         return options
@@ -262,6 +310,7 @@ class App(tk.Tk):
         password = options.pop("password", "")
         self.settings["options"] = options
         self.settings["window"] = {"geometry": self.geometry(), "advanced": self.advanced_shown.get()}
+        self.settings["unlocked"] = sorted(self.unlocked)
         self.settings["credentials"] = {}
         if self.remember_password.get() and password and secret.available():
             try:
@@ -404,6 +453,44 @@ class App(tk.Tk):
             self.runner.thread.join(timeout=5)
         self.save_settings()
         self.destroy()
+
+
+class Tooltip:
+    """滑鼠停留時顯示說明"""
+
+    def __init__(self, widget: tk.Widget, text: str, delay_ms: int = 400):
+        self.widget, self.text, self.delay_ms = widget, text, delay_ms
+        self.tip: Optional[tk.Toplevel] = None
+        self.job: Optional[str] = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _event=None) -> None:
+        self._cancel()
+        self.job = self.widget.after(self.delay_ms, self._show)
+
+    def _cancel(self) -> None:
+        if self.job:
+            self.widget.after_cancel(self.job)
+            self.job = None
+
+    def _show(self) -> None:
+        if self.tip or not self.widget.winfo_ismapped():
+            return
+        x = self.widget.winfo_rootx() + 10
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        self.tip = tk.Toplevel(self.widget)
+        self.tip.wm_overrideredirect(True)
+        self.tip.wm_geometry(f"+{x}+{y}")
+        tk.Label(self.tip, text=self.text, justify="left", background="#ffffe0", relief="solid",
+                 borderwidth=1, padx=6, pady=3).pack()
+
+    def _hide(self, _event=None) -> None:
+        self._cancel()
+        if self.tip:
+            self.tip.destroy()
+            self.tip = None
 
 
 def _progress_text(event: dict[str, Any]) -> str:

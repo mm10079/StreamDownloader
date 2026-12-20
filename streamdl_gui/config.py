@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
+from . import unlock
+
 APP_DIR_NAME = "StreamDownloader"
 CONFIG_NAME = "config.json"
 CONFIG_VERSION = 1
@@ -59,6 +61,7 @@ def default_settings() -> dict[str, Any]:
         "options": {"output": str(app_dir() / "downloads")},
         "window": {},
         "credentials": {},
+        "unlocked": [],
     }
 
 
@@ -85,6 +88,8 @@ def load(path: Optional[Path] = None) -> dict[str, Any]:
     if isinstance(window, dict):
         settings["window"] = window
     settings["credentials"] = _clean_credentials(data.get("credentials"))
+    if isinstance(data.get("unlocked"), list):
+        settings["unlocked"] = unlock.known(data["unlocked"])
     return settings
 
 
@@ -106,6 +111,9 @@ def save(settings: dict[str, Any], path: Optional[Path] = None) -> Path:
     credentials = _clean_credentials(settings.get("credentials"))
     if credentials:
         data["credentials"] = credentials
+    unlocked = unlock.known(settings.get("unlocked") or [])
+    if unlocked:
+        data["unlocked"] = unlocked
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")

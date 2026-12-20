@@ -13,6 +13,7 @@ from typing import Optional
 from ..extractor import ExtractContext, LOAD_ERRORS, find_extractor, load_plugins
 from ..fetcher import FetchRequest, create_fetcher, fetch_with_retry
 from ..postprocess import merge_playlist
+from ..postprocess.cleanup import has_decrypted, remove_backup
 from ..protocol import StreamContext, StreamError, StreamResult, protocol_for
 from ..session import SessionManager
 from ..utils import log
@@ -149,7 +150,24 @@ class Pipeline:
         outcome.ok = ok
         if ok and result.output and result.output.exists():
             outcome.output = result.output
+        if ok and not self.options.keep_backup and backup.exists():
+            await self._remove_backup(stream, backup, outcome)
         return outcome
+
+    async def _remove_backup(self, stream: StreamSpec, backup: Path, outcome: StreamOutcome) -> None:
+        """--no-keep-backup：成功完成後刪除備份；開啟同步解密時保留解密結果。
+        沒有合併後的檔案、也沒有解密結果時不刪除（否則會失去全部內容）"""
+        keep_decrypted = self.options.decrypt and await asyncio.to_thread(has_decrypted, backup)
+        if outcome.output is None and not keep_decrypted:
+            await log.warning(f"[{stream.title}] 沒有合併後的檔案，保留備份：{backup}")
+            return
+        try:
+            kept = await asyncio.to_thread(remove_backup, backup, keep_decrypted)
+        except OSError as e:
+            await log.warning(f"[{stream.title}] 刪除備份失敗（{e}），請手動刪除：{backup}")
+            return
+        outcome.backup = backup if kept else None
+        await log.info(f"[{stream.title}] 已刪除備份" + ("，保留解密後的檔案" if kept else ""))
 
     async def _download_attachments(self, items: list[AttachmentSpec], output_dir: Path) -> list[AttachmentOutcome]:
         async def one(item: AttachmentSpec) -> AttachmentOutcome:
