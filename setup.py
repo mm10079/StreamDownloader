@@ -11,7 +11,7 @@ setup(
     description="HLS / DASH 串流下載器（直播、回溯、CENC 解密、網站適配器）",
     long_description=Path("README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
-    packages=find_packages(include=["streamdl", "streamdl.*"]),
+    packages=find_packages(include=["streamdl", "streamdl.*", "streamdl_gui", "streamdl_gui.*"]),
     python_requires=">=3.11",
     install_requires=[
         "pydantic>=2.0",
@@ -25,5 +25,8 @@ setup(
         "browser": ["undetected-chromedriver>=3.5"],
         "dev": ["pytest>=8", "pyinstaller>=6"],
     },
-    entry_points={"console_scripts": ["streamdl=streamdl.cli:main"]},
+    entry_points={
+        "console_scripts": ["streamdl=streamdl.cli:main"],
+        "gui_scripts": ["streamdl-gui=streamdl_gui.app:main"],     # 簡易 GUI（tkinter，Python 內建）
+    },
 )

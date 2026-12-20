@@ -10,9 +10,9 @@ from pydantic import ValidationError
 from .core.options import Options
 from .core.pipeline import Pipeline
 from .utils import log
-from .utils.console import Message, RichPusher
+from .utils.console import LogLevel, Message, RichPusher
 
-SHORT = {"output": "-o", "title": "-t", "quality": "-q", "fetcher": "-f"}
+SHORT = {"output": "-o", "title": "-t", "quality": "-q", "fetcher": "-f", "verbose": "-v"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -51,7 +51,8 @@ def install_stop_handler(loop: asyncio.AbstractEventLoop, stop: asyncio.Event) -
 
 
 async def amain(argv: Optional[list[str]] = None) -> int:
-    Message.register_pusher(RichPusher())       # 命令列使用 Rich 進度畫面；當作套件使用時不註冊
+    pusher = RichPusher()
+    Message.register_pusher(pusher)     # 命令列使用 Rich 進度畫面；當作套件使用時不註冊
     args = build_parser().parse_args(argv)
     try:
         options = Options(**vars(args))
@@ -59,6 +60,8 @@ async def amain(argv: Optional[list[str]] = None) -> int:
         for err in e.errors():
             print(str(err["msg"]).removeprefix("Value error, "))
         return 2
+    if options.verbose:
+        pusher.loglevel = LogLevel.DEBUG    # 顯示除錯訊息，並在每則訊息前加上程式位置
     if not options.url:
         options.url = await log.ask("請輸入網址（直接 Enter 開啟瀏覽器，手動前往播放頁面）：")
     stop = asyncio.Event()

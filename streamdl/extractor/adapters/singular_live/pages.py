@@ -34,6 +34,15 @@ def og(html: str, prop: str) -> Optional[str]:
     return str(tag["content"]) if isinstance(tag, Tag) and tag.get("content") else None
 
 
+def performer_name(performer: dict) -> str:
+    """演出者名稱：目前語系 → 日文 → 空字串"""
+    for key in ("active_localization", "localization_ja"):
+        loc = performer.get(key)
+        if isinstance(loc, dict) and str(loc.get("name") or "").strip():
+            return str(loc["name"]).strip()
+    return ""
+
+
 def event_title(event: dict, html: str = "") -> str:
     loc = event.get("active_localization") or event.get("localization_ja") or {}
     if loc.get("title"):

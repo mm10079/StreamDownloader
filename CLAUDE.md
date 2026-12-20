@@ -1,14 +1,14 @@
 # StreamDownloader（streamdl）專案說明
 
-給 Claude Code 與接手開發者的工作階段交接文件。最後更新：2026-12-19。
+給 Claude Code 與接手開發者的工作階段交接文件。最後更新：2026-12-20。
 **一律以繁體中文回覆使用者。**
 
 ## 專案概要
 
 - HLS（m3u8）/ DASH（mpd）串流下載器：直播監控、斷點續傳、回溯較早片段、AES-128 / CENC 解密、ffmpeg 合併。
 - 網站適配器：ZAN-LIVE、SINGULAR LIVE、zaiko、Twitter（X）Space；沒有適配器時以「直接網址」或「瀏覽器監控」處理。
-- 形式：CLI（`streamdl` / `python -m streamdl`）、Windows exe（內嵌 ffmpeg）、Python 套件（`streamdl.download()`）。
-- Repo：`github.com/mm10079/StreamDownloader`（私有）。目前版本 **0.5.6**（`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取）。
+- 形式：CLI（`streamdl` / `python -m streamdl`）、Windows exe（內嵌 ffmpeg）、Python 套件（`streamdl.download()`）、簡易 GUI（`streamdl-gui` / `python -m streamdl_gui`，獨立套件 `streamdl_gui/`）。
+- Repo：`github.com/mm10079/StreamDownloader`（公開；私人功能不可 commit 進來）。目前版本 **0.5.6**（`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取）。
 - 舊版專案（僅供參考，不再開發）：`M:\自製資料\開發中\專案進行中\m3u8下載器`。
 
 ## 新設備環境設定
@@ -39,6 +39,14 @@ driver/         undetected-chromedriver（uc.py）、CDP 網路監聽（cdp_watc
 utils/          console（Rich）、log（訊息 / 詢問）、reporters（logging / progress_hook）、paths
 ```
 
+`streamdl_gui/`（獨立套件，只依賴 `streamdl` 的公開 API）：
+```
+app.py          tkinter 視窗：表單 ⇄ Options、進度 Treeview、訊息區、詢問對話框
+runner.py       背景執行緒自己的事件迴圈跑 adownload；事件與詢問經 queue 交給 GUI 執行緒
+config.py       設定檔「文件\StreamDownloader\config.json」（SHGetKnownFolderPath，跟著被移動的文件資料夾）
+secret.py       記住密碼的加密 / 解密（DPAPI，ctypes 呼叫 CryptProtectData）
+```
+
 詳細設計見 `docs/架構設計.md`；使用說明見 `README.md`。
 
 ### 提取器比對順序
@@ -50,15 +58,16 @@ utils/          console（Rich）、log（訊息 / 詢問）、reporters（loggi
 
 - **cookies 只有一份**：httpx client 共用 Session 的 CookieJar（不是複製）。外部工具需要時以 `headers_for(url)` 即時產生。瀏覽器為權威時只會「瀏覽器 → jar」。
 - **ZAN-LIVE**：每個視角各自登入、各開一個瀏覽器，**由瀏覽器進入直播間後**才讀取 cookies 與串流網址；httpx 從不讀取直播間頁面（進出直播間會改變伺服器端播放狀態，下載會被踢）。下載期間每 10 秒從瀏覽器同步 cookies。
-- **SINGULAR LIVE**：只處理已購買票券（`/api/mypage/available-tickets`）；直播已結束改下載關聯存檔；日本 IP 限定時提示開 VPN；登入頁有 Cloudflare Turnstile，按鈕可點擊後才點（等待使用者的瀏覽器自然通過或手動勾選）；ULIZA 播放器參數只對已購票券讀取。
+- **SINGULAR LIVE**：只處理已購買票券（`/api/mypage/available-tickets`）；直播已結束改下載關聯存檔；日本 IP 限定時提示開 VPN；登入頁有 Cloudflare Turnstile，按鈕可點擊後才點（等待使用者的瀏覽器自然通過或手動勾選）；ULIZA 播放器參數只對已購票券讀取。附件（`--no-attachment` 時全部不建立，與 ZAN-LIVE 相同）：`event.json`（data-event）、`uliza_params.json`（進入直播間後讀取）、封面 / 海報 / 章節截圖 / seek preview、演出者圖片 `static/performer/{performers[].id}` → `images/performers/{名稱}`（網址無副檔名，下載後依檔頭補上）。
 - **Twitter Space**：片段位於 master playlist 的路徑下（以 media playlist 路徑解析會 HTTP 400），HLS 的替代路徑探測會同時嘗試兩者；資料夾 `{播出日期} - Twitter Space #{標題}`，日期取自 `EXT-X-PROGRAM-DATE-TIME`。
 - **zaiko**：Inertia.js 網站，活動資料在 `<script data-page="app">` 的 `props.event`；user / viewer 為 deferredProps，以 partial reload（`X-Inertia-Partial-Data: user,viewer`）在瀏覽器內讀取來判斷登入。登入頁 `{子網域}.zaiko.io/login` 有 Cloudflare 驗證：只在 `cf-turnstile-response` 有值（驗證自然通過或使用者勾選）後才送出。直播間網址為 `zaiko.io/event/{活動}/stream/{票券}/{場次}`（名稱取自活動資料 `event.name` / `streams[].name` 或票券資訊；讀不到時才改用直播間的 `<title>`（去掉「| ZAIKO LIVE」）與 `h1[data-testid=stream-title]`）：活動頁由 `streams[].ticket_ids` 組出，電子票券頁（`account/eticket/…`）由 `<eticket :ticket-details>` 找出（含開始時間）。直播間的 m3u8 由瀏覽器播放時以 CDP 擷取（不知道播放器 API）；網站不限制同一帳號同時觀看，多場次各開一個瀏覽器同時下載。直播間網址路徑第一段是 CloudFront 簽章 token，播放器會換新（tokengenerate），舊網址失效時由 `Session.renew_url` 向瀏覽器取得新網址。串流每 150 片段（約 5 分鐘）輪替 AES 金鑰，回溯前以片段開頭試解（`_decryptable`）。圖片網址沒有副檔名，下載後依檔頭補上（`utils/paths.sniff_extension`）。
 - **瀏覽器監控**：performance log 看不到跨網站 iframe 與 Web Worker 的請求，因此另以 CDP 自動附加所有目標監聽（`driver/browser/cdp_watch.py`）。
-- **當作套件使用時保持安靜**：import 不註冊 Rich；輸出走 contextvar `CURRENT_PUSHER` → CLI 的 RichPusher → logging（logger `streamdl`，掛 NullHandler）。API 預設不互動（`log.INTERACTIVE`）。
+- **當作套件使用時保持安靜**：import 不註冊 Rich；輸出走 contextvar `CURRENT_PUSHER` → CLI 的 RichPusher → logging（logger `streamdl`，掛 NullHandler）。API 預設不互動（`log.INTERACTIVE`）。前端可傳 `ask_handler`（`log.ASK_HANDLER`，收到 `log.AskRequest`），`log.ask` / `log.confirm` 改由它回答，GUI 以對話框實作。
+- **GUI**：設定檔不寫入明文密碼與網址（`config.NEVER_SAVE`）；使用者勾選「記住密碼」時只存 Windows DPAPI 加密結果（`credentials.password_dpapi`，`streamdl_gui/secret.py`，綁定目前的 Windows 使用者；無法解密時捨棄並提示重新輸入；非 Windows 不提供）；無主控台時（pythonw、視窗版 exe）`_prepare_windowed_process` 讓所有子程序預設 `CREATE_NO_WINDOW`（否則 ffmpeg、chromedriver 會跳出黑色視窗），並把為 None 的 stdout / stderr 導向 devnull。
 - **`--no-media`**：各網站適配器只下載活動資訊與圖片，不檢查購票、不進入直播間（直播間內才有的資料略過），SINGULAR LIVE 不登入、ZAN-LIVE 不開瀏覽器、zaiko 只有電子票券必須登入；播放頁 / 直播間網址（zaiko 除外）會提示改用活動頁網址；結束後不保留瀏覽器。
 - **回溯與續傳**：關閉回溯時會移除上次回溯加入的片段；續傳時沿用上次的排序鍵模式，避免同一片段存兩份。
 - **檔案寫入**：片段先寫 `.part` 再改名，存在的檔案必定完整。
-- **Windows 注意**：ffmpeg 一律以絕對路徑呼叫、不設定工作目錄（標題很長時 `backup/{標題}/decrypted` 超過 260 字元，即使開啟長路徑也無法作為子程序的工作目錄，會導致合併失敗）；網址含 `&` 必須加引號；PowerShell 5.1 傳遞含雙引號的長字串會被切碎，發布說明用 `gh release create --notes-file`；stdin 導向 NUL 時 `isatty()` 仍為 True（`log.ask` 已處理 EOF）。
+- **Windows 注意**：ffmpeg 一律以絕對路徑呼叫、不設定工作目錄（標題很長時 `backup/{標題}/decrypted` 超過 260 字元，即使開啟長路徑也無法作為子程序的工作目錄，會導致合併失敗）；網址含 `&` 必須加引號；PowerShell 5.1 傳遞含雙引號的長字串會被切碎，發布說明用 `gh release create --notes-file`；stdin 導向 NUL 時 `isatty()` 仍為 True（`log.ask` 已處理 EOF）；Rich 把寬度不明確的字元（`Ⅳ`、`…` 等）算成 1 格，中日文 cmd 顯示為 2 格，長標題的進度列會換行並在重繪時堆疊，因此進度描述由 `SafeDescriptionColumn` 以保守寬度截斷（`tests/unit/test_progress_width.py`）。
 
 ## 範圍界線（不要實作）
 
@@ -69,7 +78,7 @@ utils/          console（Rich）、log（訊息 / 詢問）、reporters（loggi
 
 ## 測試與驗證
 
-- `python -m pytest`：單元與端對端測試（本機模擬伺服器、假瀏覽器、CENC 測試加密器 `tests/unit/cenc_fixture.py`）。2026-12-15 為 **169 passed**。
+- `python -m pytest`：單元與端對端測試（本機模擬伺服器、假瀏覽器、CENC 測試加密器 `tests/unit/cenc_fixture.py`）。2026-12-20 為 **174 passed**。
 - 真實檔案驗證：以 ffmpeg 產生測試資料（`testsrc` + `sine`，`-f hls` 加 `-hls_key_info_file`、`-f dash -use_template 1 -use_timeline 1`），以 cenc_fixture 加密成 cenc / cbcs 版本，再用本機 HTTP 伺服器跑 CLI 或 exe，以 ffprobe 檢查時長、framemd5 比對。
 - 驗證 exe 時把 ffmpeg 從 PATH 移除（`PATH=C:\Windows\System32;C:\Windows`），確認使用的是內嵌版。
 
@@ -78,20 +87,24 @@ utils/          console（Rich）、log（訊息 / 詢問）、reporters（loggi
 ```bash
 rm -rf build                                              # 舊的 build/lib 會被打包進 wheel
 python -m PyInstaller StreamDownloader.spec --noconfirm   # → dist/StreamDownloader.exe（自動內嵌 ffmpeg，可用 FFMPEG_BIN 指定）
+python -m PyInstaller StreamDownloaderGUI.spec --noconfirm  # → dist/StreamDownloaderGUI.exe（視窗版 GUI，不開主控台）
+# 平常測試只重壓 GUI 版；發布時才兩個都打包
 python -m pip wheel . --no-deps -w dist                   # → dist/streamdl-<版本>-py3-none-any.whl
 ```
 
-流程：改 `streamdl/__init__.py` 的 `__version__` → commit「Release vX.Y.Z」→ push → 打包 → 驗證 exe → `git tag -a vX.Y.Z` → push tag → `gh release create vX.Y.Z dist/StreamDownloader.exe dist/streamdl-X.Y.Z-py3-none-any.whl --notes-file 說明.md`。
+流程：改 `streamdl/__init__.py` 的 `__version__` → commit「Release vX.Y.Z」→ push → 打包 → 驗證 exe → `git tag -a vX.Y.Z` → push tag → `gh release create vX.Y.Z dist/StreamDownloader.exe dist/StreamDownloaderGUI.exe dist/streamdl-X.Y.Z-py3-none-any.whl --notes-file 說明.md`。CLI 版與 GUI 版 exe 每次都一起發布（兩者各自獨立、各自內嵌 ffmpeg）。
 
 開發習慣：較大的功能開 `feature/*` 分支 → PR → merge；小修正與版本號可直接在 main。
 
-## 目前狀態（2026-12-19）
+## 目前狀態（2026-12-20）
+
+分支 `feature/gui`：簡易 GUI（`streamdl_gui/`，含 DPAPI 記住密碼）、`ask_handler`、外掛改由 `--plugins` 指定、進度列寬度修正、SINGULAR LIVE 演出者圖片、除錯參數 `-v/--verbose`（CLI 切換 RichPusher 為 DEBUG；GUI 未勾選時隱藏 DEBUG 訊息）。`--log-file`（預設開）/ `--log-dir` 參數已加入但**尚未實作**，下一步是全面的記錄處理：每次執行寫 DEBUG 記錄檔（預設 `文件\StreamDownloader\logs`，輪替保留最近數份）、`-v` 開頭印出環境資訊、例外保留完整 traceback、遮蔽密碼 / cookies / 金鑰 / 網址 token、GUI「開啟記錄資料夾」。GUI 已以測試（`tests/unit/test_gui.py`）與本機 HLS 實際下載驗證，GUI exe 已打包（約 126 MB，內嵌 ffmpeg）並確認可啟動、開出視窗；以 exe 實際下載與視窗外觀尚未驗證。
 
 已發布 v0.5.6。相較 v0.5.5：
 - `--no-media`：各網站只下載活動資訊與圖片，不需購票、不進入直播間，結束後不保留瀏覽器（見上方「重要設計原則」；測試 `test_no_media_*`）
 
 下一步（已討論、尚未實作）：**私人功能不進公開版**。結論是不要用密碼 / 隱藏參數上鎖（exe 與 wheel 都能還原原始碼），改為：
-1. 啟動時額外從外部外掛資料夾載入提取器（環境變數 `STREAMDL_PLUGINS`，預設 `%LOCALAPPDATA%\StreamDownloader\plugins`），沿用 `adapters/` 的自動載入機制
+1. ✅（未 commit）外部外掛資料夾只由參數指定：CLI `--plugins 資料夾1;資料夾2`、API `plugins=` 字串或清單（方便日後 GUI 傳入）。不讀環境變數、不自動搜尋任何位置，沒指定就不載入（測試因此不受本機外掛影響）。載入資料夾第一層名稱以 `streamdl_` 開頭的套件，沿用 `adapters/` 的掃描方式（`extractor.load_plugins`，測試 `test_plugins.py`）
 2. 私人功能放在另一個私人 repo，clone 到外掛資料夾；公開版打包內容不變
 3. 若私人功能不只是提取器，在主程式加 hook（例如下載完成後、合併前）
 4. 加測試確認公開版 exe / wheel 不含私人模組

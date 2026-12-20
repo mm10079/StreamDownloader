@@ -449,3 +449,42 @@ def test_no_media_rejects_play_url(tmp_path):
         await SingularLiveExtractor().extract("https://singular-live.thinkr.jp/zh/play/01a0fa5f-0000/01a03307-0000", ctx)
     with pytest.raises(SingularError, match="no-media"):
         asyncio.run(main())
+
+
+@pytest.mark.parametrize("attachment", [True, False])
+def test_event_attachments_follow_attachment_option(attachment):
+    """與 ZAN-LIVE 相同：--no-attachment 時連 event.json 也不建立"""
+    html = '<meta property="og:image" content="https://img.example/kv">'
+    items = SingularLiveExtractor._event_attachments(
+        sl_extractor.Layout(Path("內容")), sample("archive_purchased"), html, SingularUrls(), "sid",
+        Options(attachment=attachment))
+    names = {i.path.name for i in items}
+    if attachment:
+        assert {"cover.jpg", "event.json"} <= names
+        assert any(i.path.parent.name == "performers" for i in items)
+    else:
+        assert names == set()
+
+
+def test_performer_images():
+    event = {"performers": [
+        {"id": "a000148a-e27f-41c6-9db0-45bc74f90dd6", "active_localization": {"name": "幸祜"}},
+        {"id": "b1111111-0000-0000-0000-000000000000", "active_localization": {"name": "幸祜"}},   # 同名
+        {"id": "c2222222-0000", "active_localization": {"name": ""}, "localization_ja": {"name": "理芽"}},
+        {"id": "d3333333-0000"},                                                                 # 沒有名稱
+        {"id": ""},                                                                              # 無效
+    ]}
+    items = sl_extractor.Layout(Path("內容")).performers(SingularUrls(), event, "sid")
+    assert [i.url for i in items] == [
+        "https://singular-live.thinkr.jp/static/performer/a000148a-e27f-41c6-9db0-45bc74f90dd6",
+        "https://singular-live.thinkr.jp/static/performer/b1111111-0000-0000-0000-000000000000",
+        "https://singular-live.thinkr.jp/static/performer/c2222222-0000",
+        "https://singular-live.thinkr.jp/static/performer/d3333333-0000",
+    ]
+    assert [i.path.as_posix() for i in items] == [
+        "內容/images/performers/幸祜",              # 沒有副檔名：下載後依檔頭補上
+        "內容/images/performers/幸祜_b1111111",
+        "內容/images/performers/理芽",
+        "內容/images/performers/d3333333-0000",
+    ]
+    assert all(i.session_id == "sid" for i in items)

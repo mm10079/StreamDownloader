@@ -10,7 +10,7 @@ import traceback
 from pathlib import Path
 from typing import Optional
 
-from ..extractor import ExtractContext, LOAD_ERRORS, find_extractor
+from ..extractor import ExtractContext, LOAD_ERRORS, find_extractor, load_plugins
 from ..fetcher import FetchRequest, create_fetcher, fetch_with_retry
 from ..postprocess import merge_playlist
 from ..protocol import StreamContext, StreamError, StreamResult, protocol_for
@@ -69,6 +69,9 @@ class Pipeline:
 
     # ---------------- 解析 ----------------
     async def extract(self, url: str) -> Optional[MediaJob]:
+        if self.options.plugin_dirs:
+            for err in load_plugins(self.options.plugin_dirs):
+                await log.warning(err)
         extractor = find_extractor(url)
         for name, err in LOAD_ERRORS.items():
             await log.debug(f"提取器載入失敗 {name}: {err}")

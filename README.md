@@ -40,6 +40,21 @@ pip install "streamdl[browser] @ git+https://github.com/mm10079/StreamDownloader
 
 會詢問網址；直接按 Enter 則開啟瀏覽器，自行前往播放頁面。結束後按 Enter 關閉視窗。
 
+### 圖形介面（GUI）
+
+不想寫 .bat / .cmd 時可使用簡易圖形介面：
+
+```bash
+streamdl-gui            # pip 安裝後
+python -m streamdl_gui  # 或從原始碼執行
+```
+
+- 填入網址、勾選常用選項後按「開始下載」；網址留空則開啟瀏覽器監控
+- 帳密、是否下載偵測到的串流等詢問以對話框顯示
+- 「停止」：停止追蹤直播並完成進行中的下載；再按一次強制停止（之後可續傳）
+- 設定自動存到 `文件\StreamDownloader\config.json`，下次開啟時帶入
+- 密碼預設不儲存；勾選「記住密碼」時以 Windows 帳號加密（DPAPI）後存入設定檔，只有同一台電腦的同一個 Windows 使用者能解開。取消勾選即刪除
+
 ### 命令列
 
 ```bash
