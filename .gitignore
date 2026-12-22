@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 虛擬環境
+.venv/
+venv/
+
+# 打包產出（*.spec 是手寫設定，需要版控）
+/build/
+/dist/
+
+# 預設下載資料夾
+/downloads/
