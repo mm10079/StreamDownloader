@@ -103,8 +103,8 @@ class App(tk.Tk):
         self.minsize(self.style.px(420), self.style.px(520))
         geometry = self.settings["window"].get("geometry")
         self.geometry(geometry if isinstance(geometry, str) else f"{self.style.px(920)}x{self.style.px(660)}")
+        self._load_accounts()
         self._build()
-        self._load_password()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         for sequence in ("<Control-v>", "<Control-V>"):
             self.bind_all(sequence, self._on_paste)
@@ -116,11 +116,13 @@ class App(tk.Tk):
     def _init_vars(self) -> None:
         """表單變數只建立一次（畫面重建時沿用）。self.vars 的名稱就是 adownload 的參數"""
         kinds = {name: tk.BooleanVar for name, _, _ in CHECKS + DEBUG_CHECKS}
-        kinds["quality"] = tk.IntVar
-        for name in ["output", "browser", "account", "log_dir", "plugins"] + [a[0] for a in ADVANCED]:
+        kinds["quality"] = kinds["concurrency"] = tk.IntVar
+        for name in ["output", "browser", "quality_mode", "log_dir", "plugins"] + [a[0] for a in ADVANCED]:
             kinds[name] = tk.StringVar
         self.vars: dict[str, tk.Variable] = {name: kind(self) for name, kind in kinds.items()}
-        saved = self.settings["options"]
+        saved = dict(self.settings["options"])
+        if "quality_mode" not in saved:         # 舊設定檔只有序號：0 就是最高
+            saved["quality_mode"] = "index" if saved.get("quality") else "highest"
         for name, var in self.vars.items():
             value = saved.get(name, _option_default(name))
             try:
@@ -128,24 +130,29 @@ class App(tk.Tk):
             except tk.TclError:
                 var.set(_option_default(name))
         ui = self.settings["ui"]
-        self.password_var = tk.StringVar(self)
-        self.remember_password = tk.BooleanVar(self, value=False)
         self.theme_var = tk.StringVar(self, value=ui["theme"])
         self.max_tasks_var = tk.StringVar(self, value=str(ui["max_tasks"]))
         self.auto_update_var = tk.BooleanVar(self, value=ui["check_updates"])
         self.max_tasks_var.trace_add("write", lambda *_: self._apply_limit())
 
-    def _load_password(self) -> None:
-        token = self.settings["credentials"].get("password_dpapi")
-        if not token:
-            return
-        password = secret.decrypt(token)
-        if password is None:
-            self.settings["credentials"] = {}
-            self._append_log("已儲存的密碼無法解密（可能換了電腦或 Windows 使用者），請重新輸入", "warning")
-        else:
-            self.password_var.set(password)
-            self.remember_password.set(True)
+    def _load_accounts(self) -> None:
+        def password_of(token, label: str) -> str:
+            if not token:
+                return ""
+            password = secret.decrypt(token)
+            if password is None:
+                self.logs.append((None, f"{label}已儲存的密碼無法解密（可能換了電腦或 Windows 使用者），請重新輸入", "warning"))
+                return ""
+            return password
+
+        for site, entry_ in self.settings.get("accounts", {}).items():
+            password = password_of(entry_.get("password_dpapi"), f"{site} ")
+            self.accounts[site] = {"account": entry_["account"], "password": password, "remember": bool(password)}
+        account = str(self.settings["options"].get("account") or "")
+        password = password_of(self.settings["credentials"].get("password_dpapi"), "舊版帳號")
+        if account or password:
+            self.legacy = {"account": account, "password": password, "remember": bool(password)}
+            self.logs.append((None, "舊版設定中的帳號尚未指定網站，下載不會使用；請到「設定 → 網站帳號」指定", "warning"))
 
     def _apply_limit(self) -> None:
         try:
@@ -208,6 +215,8 @@ class App(tk.Tk):
         self.page = name
         if name == PAGES[2]:
             self._render_support()
+        elif name == PAGES[1]:
+            self._render_accounts()
         c = self.style.c
         for key, item in self.nav.items():
             label, line = item.winfo_children()
@@ -340,14 +349,37 @@ class App(tk.Tk):
         if note:
             self._note(line, note).pack(side="left", padx=self.style.px(10))
 
+    def _quality_rows(self, parent, row: int, mode: tk.Variable, number: tk.Variable, note: str) -> None:
+        """畫質方式（占一列）與序號（只在「輸入次序」時顯示，占下一列）"""
+        s = self.style
+        self._label(parent, "畫質", row)
+        choices = Segmented(parent, s, mode, QUALITY_MODES)
+        choices.grid(row=row, column=1, columnspan=2, sticky="w")
+        label = self._label(parent, "畫質次序", row + 1)
+        line = tk.Frame(parent, bg=parent["bg"])
+        line.grid(row=row + 1, column=1, columnspan=2, sticky="w")
+        Stepper(line, s, number, 0, 20).pack(side="left")
+        self._note(line, note).pack(side="left", padx=s.px(10))
+
+        def toggle(*_) -> None:
+            if line.winfo_exists():
+                for widget in (label, line):
+                    widget.grid() if mode.get() == "index" else widget.grid_remove()
+
+        trace = mode.trace_add("write", toggle)
+        line.bind("<Destroy>", lambda e: mode.trace_remove("write", trace) if e.widget is line else None)
+        toggle()
+        parent.bind("<Configure>", lambda e: choices.fit(e.width - label.winfo_reqwidth() - s.px(14)), add="+")
+
     def _tab_general(self, f) -> None:
         self._field(f, 0, "輸出資料夾", self.vars["output"], browse="dir")
         Link(f, self.style, "開啟輸出資料夾", self._open_output).grid(row=1, column=1, sticky="w")
-        self._spin_row(f, 2, "畫質", self.vars["quality"], 0, 20, "0 為最高，數字越大畫質越低")
-        self._segment_row(f, 3, "瀏覽器", self.vars["browser"],
+        self._quality_rows(f, 2, self.vars["quality_mode"], self.vars["quality"], "0 為最高")
+        self._segment_row(f, 4, "瀏覽器", self.vars["browser"],
                           [(v, v) for v in ("auto", "always", "never")], "auto：網站需要時才開啟")
-        self._spin_row(f, 4, "同時進行任務", self.max_tasks_var, 1, tasks.MAX_LIMIT, "超過的任務排隊")
-        self._segment_row(f, 5, "配色", self.theme_var, list(theme.THEME_NAMES.items()), command=self._change_theme)
+        self._spin_row(f, 5, "同時進行任務", self.max_tasks_var, 1, tasks.MAX_LIMIT, "超過的任務排隊")
+        self._spin_row(f, 6, "併發下載數", self.vars["concurrency"], 1, MAX_CONCURRENCY, "每個任務同時下載的片段數")
+        self._segment_row(f, 7, "配色", self.theme_var, list(theme.THEME_NAMES.items()), command=self._change_theme)
 
     def _tab_content(self, f) -> None:
         for i, (name, label, tip) in enumerate(CHECKS):
@@ -356,11 +388,109 @@ class App(tk.Tk):
             self.check_widgets[name] = widget
 
     def _tab_account(self, f) -> None:
-        self._field(f, 0, "網站帳號", self.vars["account"])
-        self._field(f, 1, "密碼", self.password_var, show="●")
+        self.account_frame = f
+        self._render_accounts()
+
+    def _sites(self) -> tuple[list[sites.Site], dict[str, str]]:
+        plugins = "" if self.is_locked("plugins") else self.vars["plugins"].get()
+        return sites.load(plugins)
+
+    def _render_accounts(self) -> None:
+        f = getattr(self, "account_frame", None)
+        if f is None or not f.winfo_exists():
+            return
+        for child in f.winfo_children():
+            child.destroy()
+        s, c = self.style, self.style.c
+        f.columnconfigure(1, weight=0)
+        f.columnconfigure(0, weight=1)
+        self.account_buttons: dict[str, dict[str, Button]] = {}
+
+        def text(parent, value: str, font: str = "small", color: str = "dim") -> tk.Label:
+            label = tk.Label(parent, text=value, font=s.fonts[font], fg=c[color], bg=parent["bg"], anchor="w",
+                             justify="left")
+            label.bind("<Configure>", lambda e: label.configure(wraplength=max(e.width - 4, 100)))
+            return label
+
+        row = 0
+        text(f, "每個網站各存一組，只會交給該網站；密碼以 Windows 帳號加密").grid(row=row, column=0, columnspan=2,
+                                                                  sticky="ew")
+        if self.legacy:
+            row += 1
+            box = tk.Frame(f, bg=c["wait_bg"])
+            box.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(s.px(8), 0))
+            Button(box, s, "刪除舊帳號", self._drop_legacy).pack(side="right", padx=s.px(8), pady=s.px(6))
+            text(box, f"舊版帳號「{self.legacy['account'] or '（只有密碼）'}」尚未指定網站，下載不會使用", "small",
+                 "text").pack(side="left", fill="x", expand=True, padx=s.px(8))
+        for site in (x for x in self._sites()[0] if x.login):
+            row += 1
+            entry_ = self.accounts.get(site.name)
+            info = tk.Frame(f, bg=f["bg"])
+            info.grid(row=row, column=0, sticky="ew", pady=s.px(8))
+            text(info, site.title, "bold", "text").pack(fill="x")
+            status = "未設定" if not entry_ else entry_["account"] + (
+                "（密碼已記住）" if entry_["remember"] and entry_["password"] else
+                "（密碼只保留到關閉程式）" if entry_["password"] else "（沒有密碼）")
+            text(info, status).pack(fill="x")
+            buttons = tk.Frame(f, bg=f["bg"])
+            buttons.grid(row=row, column=1, sticky="e")
+            made = {}
+            if self.legacy:
+                made["legacy"] = Button(buttons, s, "套用舊帳號", lambda n=site.name: self._assign_legacy(n))
+            made["edit"] = Button(buttons, s, "設定", lambda x=site: self.open_account(x))
+            if entry_:
+                made["clear"] = Button(buttons, s, "清除", lambda n=site.name: self._set_account(n, None))
+            for button in made.values():
+                button.pack(side="left", padx=(s.px(6), 0))
+            self.account_buttons[site.name] = made
+
+    def _set_account(self, site: str, value: Optional[dict]) -> None:
+        if value and value["account"]:
+            self.accounts[site] = value
+        else:
+            self.accounts.pop(site, None)
+        self.save_settings()
+        self._render_accounts()
+
+    def _assign_legacy(self, site: str) -> None:
+        legacy, self.legacy = self.legacy, None
+        self._set_account(site, legacy)
+
+    def _drop_legacy(self) -> None:
+        if self._message("刪除舊帳號", "確定刪除舊版設定中的帳號與密碼？",
+                         [("刪除", True, True), ("取消", False, True)], cancel=False):
+            self.legacy = None
+            self.save_settings()
+            self._render_accounts()
+
+    def open_account(self, site: sites.Site) -> None:
+        if self.account_window is not None and self.account_window.winfo_exists():
+            self.account_window.destroy()
+        s = self.style
+        window, body, buttons = self._dialog(f"{site.title} 帳號")
+        self.account_window = window
+        body.columnconfigure(1, weight=1)
+        current = self.accounts.get(site.name) or {"account": "", "password": "", "remember": False}
+        account = tk.StringVar(window, current["account"])
+        password = tk.StringVar(window, current["password"])
+        remember = tk.BooleanVar(window, current["remember"])
+        first = self._field(body, 0, "帳號", account, width=36)[1]
+        self._field(body, 1, "密碼", password, show="●")
         text = "記住密碼（以 Windows 帳號加密）" if secret.available() else "記住密碼（此系統不支援）"
-        Check(f, self.style, text, self.remember_password, enabled=secret.available()).grid(
-            row=2, column=1, columnspan=2, sticky="w", pady=self.style.px(6))
+        Check(body, s, text, remember, enabled=secret.available()).grid(row=2, column=1, sticky="w", pady=s.px(6))
+
+        def submit(_event=None) -> None:
+            value = {"account": account.get().strip(), "password": password.get(), "remember": remember.get()}
+            window.destroy()
+            self._set_account(site.name, value)
+
+        Button(buttons, s, "儲存", submit, primary=True).pack(side="right")
+        Button(buttons, s, "取消", window.destroy).pack(side="right", padx=s.px(8))
+        window.bind("<Return>", submit)
+        window.bind("<Escape>", lambda _e: window.destroy())
+        window.submit = submit
+        window.fields = (account, password, remember)
+        first.focus_set()
 
     def _tab_network(self, f) -> None:
         for i, (name, label, browse) in enumerate(ADVANCED):
@@ -470,24 +600,36 @@ class App(tk.Tk):
             options["backfill"] = False
         if self.is_locked("plugins"):
             options["plugins"] = ""
-        if self.password_var.get():
-            options["password"] = self.password_var.get()
+        options["concurrency"] = max(1, min(int(options["concurrency"]), MAX_CONCURRENCY))
+        options["per_host"] = options["concurrency"]        # 單一主機的上限不可低於併發數，否則調高沒有效果
+        options["accounts"] = {site: {"account": a["account"], "password": a["password"]}
+                               for site, a in self.accounts.items()}
         return options
 
     def save_settings(self) -> None:
         options = self.form_options()
-        password = options.pop("password", "")
-        self.settings["options"] = options
+        options.pop("accounts")
+        options.pop("per_host")
         self.settings["window"] = {**self.settings["window"], "geometry": self.geometry()}
         self.settings["ui"] = {**self.settings["ui"], "theme": self.theme_var.get(), "max_tasks": self.queue.limit,
                                "check_updates": self.auto_update_var.get()}
         self.settings["unlocked"] = sorted(self.unlocked)
-        self.settings["credentials"] = {}
-        if self.remember_password.get() and password and secret.available():
+
+        def encrypted(value: dict) -> dict:
+            if not (value["remember"] and value["password"] and secret.available()):
+                return {}
             try:
-                self.settings["credentials"] = {"password_dpapi": secret.encrypt(password)}
+                return {"password_dpapi": secret.encrypt(value["password"])}
             except OSError as e:
                 self._append_log(f"密碼加密失敗，未儲存：{e}", "warning")
+                return {}
+
+        self.settings["accounts"] = {site: {"account": a["account"], **encrypted(a)}
+                                     for site, a in self.accounts.items()}
+        self.settings["credentials"] = encrypted(self.legacy) if self.legacy else {}
+        if self.legacy and self.legacy["account"]:      # 指定網站前保留舊欄位
+            options["account"] = self.legacy["account"]
+        self.settings["options"] = options
         try:
             config.save(self.settings, self.settings_path)
         except OSError as e:
@@ -631,6 +773,7 @@ class App(tk.Tk):
             "title": tk.StringVar(window, tasks.DEFAULT_TITLE),
             "output": tk.StringVar(window, self.vars["output"].get()),
             "quality": tk.StringVar(window, str(self.form_options().get("quality", 0))),
+            "quality_mode": tk.StringVar(window, self.vars["quality_mode"].get()),
         }
         url_entry = self._field(body, 0, "網址", fields["url"], width=58)[1]
         if pasted:
@@ -642,11 +785,13 @@ class App(tk.Tk):
         self._field(body, 2, "檔名標題", fields["title"])
         self._note(body, "網站未提供標題時使用").grid(row=3, column=1, sticky="w")
         self._field(body, 4, "輸出資料夾", fields["output"], browse="dir")
-        self._spin_row(body, 5, "畫質", fields["quality"], 0, 20, "只套用到這個任務；其他選項沿用設定頁")
+        self._quality_rows(body, 5, fields["quality_mode"], fields["quality"], "0 為最高")
+        self._note(body, "畫質只套用到這個任務；其他選項沿用設定頁").grid(row=7, column=1, columnspan=2, sticky="w")
 
         def submit(_event=None) -> None:
             if self.add_download(fields["url"].get(), title=fields["title"].get(), output=fields["output"].get(),
-                                 quality=fields["quality"].get(), parent=window):
+                                 quality=fields["quality"].get(), quality_mode=fields["quality_mode"].get(),
+                                 parent=window):
                 window.destroy()
 
         Button(buttons, s, "開始下載", submit, primary=True).pack(side="right")
@@ -657,13 +802,15 @@ class App(tk.Tk):
         url_entry.icursor("end")
 
     def add_download(self, url: str, title: str = "", output: str = "", quality: Any = None,
-                     parent=None) -> Optional[tasks.Task]:
+                     quality_mode: str = "", parent=None) -> Optional[tasks.Task]:
         """檢查設定後加入佇列；失敗時顯示原因並回傳 None"""
         url = url.strip()
         overrides: dict[str, Any] = {"title": title.strip() or tasks.DEFAULT_TITLE}
         overrides["output"] = output.strip() or self.form_options().get("output", "downloads")
         if quality not in (None, ""):
             overrides["quality"] = quality
+        if quality_mode:
+            overrides["quality_mode"] = quality_mode
         try:
             Options(url=url, **{**self.form_options(), **overrides})     # 先檢查（例如金鑰格式），錯誤直接顯示
             if "quality" in overrides:
@@ -722,7 +869,21 @@ class App(tk.Tk):
                 future.set_result(value)
             self._close_ask()
 
-        if request.kind == "confirm":
+        if request.kind == "choice":
+            picked = tk.StringVar(window, request.default or "0")
+            options = tk.Frame(body, bg=body["bg"])
+            options.pack(fill="x", pady=s.px(8))
+            choices = Segmented(options, s, picked, [(str(i), label) for i, label in enumerate(request.choices)])
+            choices.arrange(1)
+            choices.pack(fill="x")
+            choices.columnconfigure(0, weight=1)
+            window.picked = picked
+            Button(buttons, s, "下載", lambda: answer(picked.get()), primary=True).pack(side="right")
+            Button(buttons, s, "取消（停止任務）", lambda: answer(None)).pack(side="right", padx=s.px(8))
+            window.bind("<Return>", lambda _e: answer(picked.get()))
+            window.bind("<Escape>", lambda _e: answer(None))
+            window.protocol("WM_DELETE_WINDOW", lambda: answer(None))
+        elif request.kind == "confirm":
             Button(buttons, s, "是", lambda: answer("y"), primary=True).pack(side="right")
             Button(buttons, s, "否", lambda: answer("n")).pack(side="right", padx=s.px(8))
             window.protocol("WM_DELETE_WINDOW", lambda: answer("n"))
@@ -947,10 +1108,6 @@ class App(tk.Tk):
             self._relocate(task, item[3], item[4])
         self.queue.schedule()
         self._refresh_queue()
-
-    def _sites(self) -> tuple[list[sites.Site], dict[str, str]]:
-        plugins = "" if self.is_locked("plugins") else self.vars["plugins"].get()
-        return sites.load(plugins)
 
     # ---------------- 支援列表 ----------------
     def _render_support(self) -> None:

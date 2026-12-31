@@ -22,7 +22,7 @@ CONFIG_NAME = "config.json"
 CONFIG_VERSION = 1
 
 # 不寫入設定檔的選項：密碼（安全）、網址（每次不同）
-NEVER_SAVE = {"password", "url"}
+NEVER_SAVE = {"password", "url", "accounts"}
 
 
 def default_ui() -> dict[str, Any]:
@@ -61,6 +61,7 @@ def default_settings() -> dict[str, Any]:
         "window": {},
         "ui": default_ui(),
         "credentials": {},
+        "accounts": {},
         "unlocked": [],
     }
 
@@ -89,6 +90,7 @@ def load(path: Optional[Path] = None) -> dict[str, Any]:
         settings["window"] = window
     settings["ui"] = _clean_ui(data.get("ui"))
     settings["credentials"] = _clean_credentials(data.get("credentials"))
+    settings["accounts"] = _clean_accounts(data.get("accounts"))
     if isinstance(data.get("unlocked"), list):
         settings["unlocked"] = unlock.known(data["unlocked"])
     return settings
@@ -99,6 +101,16 @@ def _clean_credentials(value: Any) -> dict[str, str]:
     if isinstance(value, dict) and isinstance(value.get("password_dpapi"), str) and value["password_dpapi"]:
         return {"password_dpapi": value["password_dpapi"]}
     return {}
+
+
+def _clean_accounts(value: Any) -> dict[str, dict[str, str]]:
+    """{網站: {"account", "password_dpapi"}}；明文密碼一律捨棄"""
+    result = {}
+    for site, entry in (value.items() if isinstance(value, dict) else ()):
+        if not isinstance(entry, dict) or not isinstance(entry.get("account"), str) or not entry["account"]:
+            continue
+        result[site] = {"account": entry["account"], **_clean_credentials(entry)}
+    return result
 
 
 def save(settings: dict[str, Any], path: Optional[Path] = None) -> Path:
@@ -113,6 +125,9 @@ def save(settings: dict[str, Any], path: Optional[Path] = None) -> Path:
     credentials = _clean_credentials(settings.get("credentials"))
     if credentials:
         data["credentials"] = credentials
+    accounts = _clean_accounts(settings.get("accounts"))
+    if accounts:
+        data["accounts"] = accounts
     unlocked = unlock.known(settings.get("unlocked") or [])
     if unlocked:
         data["unlocked"] = unlocked
