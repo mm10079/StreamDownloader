@@ -7,7 +7,7 @@ import tkinter as tk
 
 DARK = {
     "bg": "#14171c", "panel": "#1b1f26", "line": "#2e3540", "text": "#e8ebf0", "dim": "#a9b2bf",
-    "accent": "#4c8dff", "on_accent": "#0b1220", "input": "#101318",
+    "accent": "#4c8dff", "on_accent": "#0b1220", "input": "#101318", "thumb": "#465061",
     "run": "#8fbaff", "run_bg": "#1d3a66", "live": "#c9adff", "live_bg": "#3d2b63",
     "wait": "#f4cd6a", "wait_bg": "#4a3a12", "dec": "#6fe0dc", "dec_bg": "#10474a",
     "mrg": "#7fe6bd", "mrg_bg": "#14423a", "done": "#8edc94", "done_bg": "#1d3f24",
@@ -16,7 +16,7 @@ DARK = {
 }
 LIGHT = {
     "bg": "#f7f9fc", "panel": "#ffffff", "line": "#cfd6e0", "text": "#17202e", "dim": "#4d596b",
-    "accent": "#1d5fd1", "on_accent": "#ffffff", "input": "#ffffff",
+    "accent": "#1d5fd1", "on_accent": "#ffffff", "input": "#ffffff", "thumb": "#aeb9c8",
     "run": "#0c3f99", "run_bg": "#cfe0ff", "live": "#4a2194", "live_bg": "#e2d6fb",
     "wait": "#6b4b00", "wait_bg": "#fbe9b7", "dec": "#075b58", "dec_bg": "#c4eeec",
     "mrg": "#0a5c3c", "mrg_bg": "#c8f0de", "done": "#1c5e24", "done_bg": "#d3efd3",

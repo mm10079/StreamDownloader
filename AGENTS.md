@@ -46,7 +46,7 @@ utils/          console（Rich）、log（訊息 / 詢問）、reporters（loggi
 assets/icon.ico 程式圖示（兩個 exe 的檔案圖示、GUI 視窗圖示；setup.py 的 package_data 與 GUI spec 的 datas 帶入）
 app.py          tkinter 主視窗：下載佇列頁、分頁設定、新增下載 / 詢問 / 更新對話框
 tasks.py        下載佇列：任務狀態、排程上限、同名輸出改名（不依賴畫面元件）
-widgets.py      自繪元件：整列填充清單、可截斷標籤卡、扁平按鈕 / 勾選
+widgets.py      自繪元件：整列填充清單、可截斷標籤卡、扁平按鈕 / 勾選 / 數字箭頭 / 捲軸（不用原生 `Scrollbar` / `Spinbox`：Windows 上無法配色）
 layout.py       文字截斷與標籤寬度計算
 theme.py        深色 / 淺色配色（新增顏色時兩套都要加）、Windows 深色標題列
 update.py       從本專案 GitHub Releases 更新 GUI exe（大小與 SHA-256 驗證、改名替換、失敗還原）
@@ -76,6 +76,7 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 - **GUI**：設定檔不寫入明文密碼與網址（`config.NEVER_SAVE`）；使用者勾選「記住密碼」時只存 Windows DPAPI 加密結果（`credentials.password_dpapi`，`streamdl_gui/secret.py`，綁定目前的 Windows 使用者；無法解密時捨棄並提示重新輸入；非 Windows 不提供）；無主控台時（pythonw、視窗版 exe）`_prepare_windowed_process` 讓所有子程序預設 `CREATE_NO_WINDOW`（否則 ffmpeg、chromedriver 會跳出黑色視窗），並把為 None 的 stdout / stderr 導向 devnull。
 - **GUI 多任務**：每個任務一個執行緒與事件迴圈。行程內共用的東西要能並行：提取器清單載入（鎖）、瀏覽器啟動（鎖；固定設定檔被前一個任務占用時改用副本）、輸出路徑（`core/claims.py`：另一個下載正在寫同名輸出時該串流失敗）。新增模組層級的可變狀態時要考慮這點。
 - **progress_hook 事件**：進度事件有 `stage`；另有 `type: state` 事件（`log.state()`，終端機與記錄檔忽略）。提取器在等待開播時要呼叫 `log.state("waiting")`。
+- **GUI 的 `_poll`**：事件迴圈裡不可開阻塞的訊息框（沒按掉前進度與排隊都停住），通知用 `_notice`；任何詢問視窗開著時不可自動套用更新重啟（`confirming_close`）。
 - **GUI 更新**：release 資產名稱必須是 `StreamDownloaderGUI.exe`、tag 為 `vX.Y.Z`，否則舊版找不到或無法驗證。
 - **`--no-media`**：各網站適配器只下載活動資訊與圖片，不檢查購票、不進入直播間（直播間內才有的資料略過），SINGULAR LIVE 不登入、ZAN-LIVE 不開瀏覽器、zaiko 只有電子票券必須登入；播放頁 / 直播間網址（zaiko 除外）會提示改用活動頁網址；結束後不保留瀏覽器。
 - **執行記錄檔**（`--log-file` 預設開，API 預設關）：`Pipeline.run` 開檔（`文件\StreamDownloader\logs\streamdl-*.log`，保留最近 20 份；`utils/paths.app_data_dir()` 與 GUI 設定檔共用），以 contextvar `runlog.CURRENT` 對應本次執行。`Message.push` 時一律寫入（所有等級，與畫面等級無關）；訊息在 `except` 區塊中送出時自動附上完整 traceback，警告 / 錯誤附上程式位置——所以既有的 `except Exception: await log.warning(...)` 不必逐一修改。開頭寫入環境資訊（版本、OS、ffmpeg、Chrome、提取器、遮蔽後的參數），`-v` 時也顯示在畫面。寫入前一律經 `redact.redact_text`：網址帳密、簽章類查詢參數、像簽章的長路徑段、Cookie / Authorization、32 碼 hex 金鑰、電子郵件。失敗或有錯誤時提示記錄檔位置；CLI 未預期的例外也提示。測試以 `tests/conftest.py` 把預設資料夾改到暫存資料夾。

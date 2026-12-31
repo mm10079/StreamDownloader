@@ -96,11 +96,89 @@ def entry(parent, style: Style, variable: tk.Variable, **kw) -> tk.Entry:
                     highlightthickness=1, highlightbackground=c["line"], highlightcolor=c["accent"], **kw)
 
 
-def spinbox(parent, style: Style, variable: tk.Variable, from_: int, to: int) -> tk.Spinbox:
-    c = style.c
-    return tk.Spinbox(parent, textvariable=variable, from_=from_, to=to, width=5, font=style.fonts["body"],
-                      bg=c["input"], fg=c["text"], insertbackground=c["text"], buttonbackground=c["panel"],
-                      relief="flat", highlightthickness=1, highlightbackground=c["line"], highlightcolor=c["accent"])
+class Stepper(tk.Frame):
+    """數字欄位＋扁平的上下箭頭（tk.Spinbox 的箭頭固定是系統的立體樣式）"""
+
+    def __init__(self, parent, style: Style, variable: tk.Variable, from_: int, to: int):
+        c = style.c
+        super().__init__(parent, bg=c["input"], highlightthickness=1, highlightbackground=c["line"],
+                         highlightcolor=c["accent"])
+        self.variable, self.from_, self.to = variable, from_, to
+        self.entry = tk.Entry(self, textvariable=variable, width=4, font=style.fonts["body"], bg=c["input"],
+                              fg=c["text"], insertbackground=c["text"], relief="flat", highlightthickness=0, bd=0)
+        self.entry.pack(side="left", padx=(style.px(6), 0), ipady=style.px(3))
+        self.entry.bind("<Up>", lambda _e: self.step(1))
+        self.entry.bind("<Down>", lambda _e: self.step(-1))
+        arrows = tk.Frame(self, bg=c["input"])
+        arrows.pack(side="right", fill="y")
+        w, h = style.px(20), style.px(13)
+        for delta, points in ((1, (.3, .65, .5, .35, .7, .65)), (-1, (.3, .35, .5, .65, .7, .35))):
+            arrow = tk.Canvas(arrows, width=w, height=h, bg=c["panel"], highlightthickness=0, cursor="hand2")
+            arrow.create_polygon([v * (w if i % 2 == 0 else h) for i, v in enumerate(points)], fill=c["text"])
+            arrow.pack(expand=True, fill="both", pady=(0, 0 if delta < 0 else 1))
+            arrow.bind("<Button-1>", lambda _e, d=delta: self.step(d))
+
+    def step(self, delta: int) -> str:
+        try:
+            value = int(self.variable.get()) + delta
+        except (tk.TclError, ValueError):       # 欄位內容不是數字
+            value = self.from_
+        self.variable.set(max(self.from_, min(value, self.to)))
+        return "break"
+
+
+class Scrollbar(tk.Canvas):
+    """跟著配色的扁平捲軸（tk.Scrollbar 在 Windows 上無法改色）"""
+
+    def __init__(self, parent, style: Style, command: Callable[..., None]):
+        c = style.c
+        super().__init__(parent, width=style.px(10), height=1, bg=c["bg"], highlightthickness=0)
+        self.style, self.command = style, command
+        self.first, self.last = 0.0, 1.0
+        self.grab_offset: Optional[int] = None
+        self.hover = False
+        self.bind("<Configure>", lambda _e: self.redraw())
+        self.bind("<Button-1>", self.press)
+        self.bind("<B1-Motion>", self.drag)
+        self.bind("<ButtonRelease-1>", self.release)
+        self.bind("<Enter>", lambda _e: self._hover(True))
+        self.bind("<Leave>", lambda _e: self._hover(False))
+
+    def set(self, first, last) -> None:
+        self.first, self.last = float(first), float(last)
+        self.redraw()
+
+    def thumb(self) -> tuple[int, int]:
+        height = self.winfo_height()
+        length = max(int((self.last - self.first) * height), self.style.px(24))
+        top = min(int(self.first * height), max(height - length, 0))
+        return top, top + length
+
+    def redraw(self) -> None:
+        self.delete("all")
+        top, bottom = self.thumb()
+        active = self.hover or self.grab_offset is not None
+        self.create_rectangle(self.style.px(2), top, self.style.px(9), bottom, outline="",
+                              fill=self.style.c["dim" if active else "thumb"])
+
+    def press(self, event) -> None:
+        top, bottom = self.thumb()
+        if top <= event.y <= bottom:
+            self.grab_offset = event.y - top
+        else:
+            self.command("scroll", 1 if event.y > bottom else -1, "pages")
+
+    def drag(self, event) -> None:
+        if self.grab_offset is not None:
+            self.command("moveto", (event.y - self.grab_offset) / max(self.winfo_height(), 1))
+
+    def release(self, _event=None) -> None:
+        self.grab_offset = None
+        self.redraw()
+
+    def _hover(self, on: bool) -> None:
+        self.hover = on
+        self.redraw()
 
 
 class _Bound(tk.Frame):
@@ -277,7 +355,7 @@ class QueueList(tk.Frame):
         self.selected: Optional[int] = None
         self.canvas = tk.Canvas(self, bg=style.c["bg"], highlightthickness=0, width=1, height=1,
                                 yscrollincrement=style.px(20))
-        self.scrollbar = tk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.scrollbar = Scrollbar(self, style, self.canvas.yview)
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         self.tooltip = Tooltip(self.canvas)
@@ -306,8 +384,10 @@ class QueueList(tk.Frame):
         button_w, button_h = s.px(62 if compact else 86), s.px(28)
         buttons_w = 2 * (button_w + s.px(6)) + s.px(6)
         narrow = width < s.px(760)
-        state_w = s.px(66 if compact else 96 if narrow else 120)
-        progress_w = 0 if compact else s.px(150 if narrow else 220)
+        state_w = s.px(96 if narrow else 120)
+        # 進度欄至少放得下最長的進度文字，百分比不會被截掉
+        progress_w = max([s.px(150 if narrow else 220), *(body.measure(r.progress) + s.px(8) for r in self.rows)])
+        name_x = s.px(18)
         for index, row in enumerate(self.rows):
             y = index * (height + gap)
             x2 = width - 1
@@ -317,25 +397,36 @@ class QueueList(tk.Frame):
                 cv.create_rectangle(1, y + 1, max(x2 * min(row.ratio, 1), 2), y + height,
                                     fill=c[f"{row.color}_bg"], outline="")
             cv.create_rectangle(0, y, s.px(5), y + height + 1, fill=c[row.color], outline="")
-            name_x = s.px(18)
-            buttons_x = x2 - buttons_w
-            progress_right = buttons_x - s.px(8)
-            state_x = progress_right - progress_w - state_w
-            name_w = max(state_x - name_x - s.px(10), s.px(40))
-            full_detail = row.detail
-            if compact and row.progress != "—":
-                full_detail = f"{row.progress}　{row.detail}"
+            # 可用寬度依這一列實際的按鈕數
+            slot = button_w + s.px(6)
+            buttons_x = x2 - (len(row.actions) * slot + s.px(6))
+            if compact:     # 第一行：名稱與狀態；第二行整行給進度與說明
+                right = buttons_x - s.px(8)
+                detail_w = max(right - name_x, s.px(40))
+                name_w = max(detail_w - bold.measure(row.state) - s.px(8), s.px(40))
+                shown_progress = row.progress
+                if body.measure(shown_progress) > detail_w and "（" in shown_progress:
+                    shown_progress = shown_progress[shown_progress.index("（"):]
+                full_detail = row.detail if row.progress == "—" else f"{shown_progress}　{row.detail}"
+                state_x, state_y, anchor, tip_right = right, y + s.px(18), "e", buttons_x
+            else:           # 狀態與進度欄對齊；名稱放不下時才往右使用沒有按鈕的空位
+                full_detail = row.detail
+                aligned = x2 - (2 * slot + s.px(6))
+                text_w = aligned - s.px(8) - progress_w - state_w - name_x - s.px(10)
+                if bold.measure(row.name) > text_w or small.measure(row.detail) > text_w:
+                    aligned = max(aligned, buttons_x)
+                state_x = aligned - s.px(8) - progress_w - state_w
+                name_w = detail_w = max(state_x - name_x - s.px(10), s.px(40))
+                state_y, anchor, tip_right = y + height / 2, "w", state_x
+                cv.create_text(aligned - s.px(8), y + height / 2, text=row.progress, font=body,
+                               fill=c["text"], anchor="e")
             name = ellipsize(row.name, name_w, bold.measure)
-            detail = ellipsize(full_detail, name_w, small.measure)
+            detail = ellipsize(full_detail, detail_w, small.measure)
             cv.create_text(name_x, y + s.px(18), text=name, font=bold, fill=c["text"], anchor="w")
             cv.create_text(name_x, y + s.px(40), text=detail, font=small, fill=c["text"], anchor="w")
             if name != row.name or detail != full_detail:
-                self.tips.append((0, y, state_x, y + height, f"{row.name}\n{full_detail}"))
-            cv.create_text(state_x, y + height / 2, text=row.state, font=bold, fill=c[row.color], anchor="w")
-            if progress_w:
-                cv.create_text(progress_right, y + height / 2,
-                               text=ellipsize(row.progress, progress_w, body.measure), font=body,
-                               fill=c["text"], anchor="e")
+                self.tips.append((0, y, tip_right, y + height, f"{row.name}\n{full_detail}"))
+            cv.create_text(state_x, state_y, text=row.state, font=bold, fill=c[row.color], anchor=anchor)
             bx = x2 - s.px(8) - button_w
             for action, label in reversed(row.actions):
                 by = y + (height - button_h) // 2

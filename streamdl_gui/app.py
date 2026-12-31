@@ -24,7 +24,7 @@ from streamdl.utils.paths import default_log_dir
 
 from . import config, secret, tasks, theme, unlock, update
 from .runner import DownloadRunner
-from .widgets import Button, Check, Link, QueueList, Row, Segmented, Style, TabBar, Tooltip, entry, spinbox
+from .widgets import Button, Check, Link, QueueList, Row, Segmented, Style, Stepper, TabBar, Tooltip, entry
 
 ICON_PATH = Path(__file__).with_name("assets") / "icon.ico"
 
@@ -305,7 +305,7 @@ class App(tk.Tk):
         self._label(parent, label, row)
         line = tk.Frame(parent, bg=parent["bg"])
         line.grid(row=row, column=1, columnspan=2, sticky="w")
-        spinbox(line, self.style, variable, from_, to).pack(side="left", ipady=self.style.px(3))
+        Stepper(line, self.style, variable, from_, to).pack(side="left")
         self._note(line, note).pack(side="left", padx=self.style.px(10))
 
     def _segment_row(self, parent, row: int, label: str, variable, choices, note: str = "", command=None) -> None:
@@ -433,7 +433,7 @@ class App(tk.Tk):
         for name, var in self.vars.items():
             try:
                 value = var.get()
-            except tk.TclError:     # Spinbox 內容不是數字
+            except tk.TclError:     # 數字欄位內容不是數字
                 value = _option_default(name)
             if isinstance(value, str):
                 value = value.strip()
@@ -498,7 +498,7 @@ class App(tk.Tk):
     # ---------------- 新增下載 ----------------
     def _on_paste(self, event=None) -> Optional[str]:
         focus = self.focus_get()
-        if isinstance(focus, (tk.Entry, tk.Spinbox)) or (isinstance(focus, tk.Text) and str(focus["state"]) == "normal"):
+        if isinstance(focus, tk.Entry) or (isinstance(focus, tk.Text) and str(focus["state"]) == "normal"):
             return None      # 輸入框中維持一般貼上
         if any(w is not None and w.winfo_exists() for w in (self.add_window, self.ask_window, self.update_window)):
             return None
