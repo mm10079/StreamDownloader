@@ -76,6 +76,8 @@ class App(tk.Tk):
         self.ask_future = None
         self.add_window: Optional[tk.Toplevel] = None
         self.update_window: Optional[tk.Toplevel] = None
+        self.notice_window: Optional[tk.Toplevel] = None
+        self.confirming_close = False
         self.release: Optional[update.Release] = None
         self.update_state = ""          # "" / checking / available / downloading / ready
         self.update_text = "尚未檢查"
@@ -848,8 +850,7 @@ class App(tk.Tk):
         elif kind == "download_failed":
             self.update_state = "available"
             self._append_log(f"更新失敗，保留目前的程式：{item[1]}", "error")
-            messagebox.showwarning("程式更新", f"{item[1]}\n\n目前的程式沒有變動。也可以到下載頁面手動下載後替換：\n"
-                                           f"{update.PAGE_URL}", parent=self)
+            self._notice("程式更新", f"{item[1]}\n\n目前的程式沒有變動。也可以到下載頁面手動下載後替換。")
         self._refresh_banner()
 
     def _refresh_banner(self) -> None:
@@ -923,8 +924,21 @@ class App(tk.Tk):
         Button(buttons, s, "稍後", window.destroy).pack(side="right", padx=s.px(8))
         Button(buttons, s, "略過此版本", skip).pack(side="left")
 
+    def _notice(self, title: str, message: str) -> None:
+        """不阻塞的提示：在輪詢中開啟原生訊息框會讓進度與排隊停住"""
+        if self.notice_window is not None and self.notice_window.winfo_exists():
+            self.notice_window.destroy()
+        s, c = self.style, self.style.c
+        window, body, buttons = self._dialog(title, modal=False)
+        self.notice_window = window
+        tk.Label(body, text=message, font=s.fonts["body"], fg=c["text"], bg=body["bg"], justify="left",
+                 wraplength=s.px(460)).pack(anchor="w")
+        Button(buttons, s, "確定", window.destroy, primary=True).pack(side="right")
+        Button(buttons, s, "開啟下載頁面", lambda: webbrowser.open(update.PAGE_URL)).pack(side="right", padx=s.px(8))
+        window.bind("<Escape>", lambda _e: window.destroy())
+
     def _apply_update_when_idle(self) -> None:
-        if self.update_state != "ready" or self.queue.busy():
+        if self.update_state != "ready" or self.confirming_close or self.queue.busy():
             return
         if any(w is not None and w.winfo_exists() for w in (self.add_window, self.ask_window)):
             return
@@ -935,7 +949,7 @@ class App(tk.Tk):
         except update.UpdateError as e:
             self.update_state, self.update_text = "", "套用失敗"
             self._refresh_banner()
-            messagebox.showerror("程式更新", f"{e}\n\n可到下載頁面手動下載後替換：\n{update.PAGE_URL}", parent=self)
+            self._notice("程式更新", f"{e}\n\n可以到下載頁面手動下載後替換。")
             return
         self.destroy()
 
@@ -951,9 +965,14 @@ class App(tk.Tk):
 
     def _on_close(self) -> None:
         if self.queue.busy():
-            if not messagebox.askyesno("StreamDownloader",
-                                       "還有任務進行中或排隊中，確定要結束嗎？\n已下載的片段會保留，之後可續傳。",
-                                       parent=self):
+            self.confirming_close = True        # 確認期間任務可能剛好全部結束：不可套用更新並重啟
+            try:
+                confirmed = messagebox.askyesno("StreamDownloader",
+                                                "還有任務進行中或排隊中，確定要結束嗎？\n已下載的片段會保留，之後可續傳。",
+                                                parent=self)
+            finally:
+                self.confirming_close = False
+            if not confirmed:
                 return
             self.queue.shutdown()
         self.save_settings()
