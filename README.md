@@ -64,6 +64,7 @@ python -m streamdl_gui  # 或從原始碼執行
 - 「設定」以標籤分類；配色可選深色（預設）或淺色
 - **更新**：啟動時查詢本專案的 GitHub Releases，有新版只通知；按「下載更新」才下載，驗證大小與 SHA-256 後，等所有任務結束才替換並重新啟動（僅 exe 版；其他安裝方式開啟下載頁面）。可在「關於與更新」關閉自動檢查
 - 設定自動存到 `文件\StreamDownloader\config.json`，下次開啟時帶入
+- 下載預設存到程式所在資料夾的 `downloads`（從原始碼執行時是啟動時工作目錄的 `downloads`）。該位置無法寫入時（例如 `Program Files`）改用 `文件\StreamDownloader\downloads` 並提示。可在「設定 → 一般」改成其他資料夾
 - 密碼預設不儲存；勾選「記住密碼」時以 Windows 帳號加密（DPAPI）後存入設定檔，只有同一台電腦的同一個 Windows 使用者能解開。取消勾選即刪除
 
 #### 預覽播放
