@@ -143,6 +143,7 @@ set STREAMDL_PASSWORD=密碼
 | SINGULAR LIVE | 活動資訊頁 / 直播間 | 只處理已購買的票券；直播結束後改下載存檔 |
 | zaiko | 活動頁（`*.zaiko.io/e/…`）、電子票券（`zaiko.io/account/eticket/…`）、直播間（`zaiko.io/event/…/stream/…`） | 確認已購票後自動進入已開始場次的直播間（尚未開始時等待），擷取播放器的串流 |
 | Twitter（X）Space | Space 的 m3u8 | 依錄音時間命名資料夾 |
+| TwitCasting | 直播頁（`twitcasting.tv/{創作者}`） | 只支援免費公開直播，不需登入（有提供帳密才登入）；尚未開播時等待。存檔、限定 / 付費直播改用瀏覽器監控 |
 
 網站附件（封面、參演者照片、活動 / 票券 JSON）存放於各內容資料夾的 `images/` 與 `web info/`。
 登入頁有 Cloudflare 等人機驗證時，程式會等待驗證在瀏覽器中完成（必要時請手動勾選）後才送出，不會繞過驗證。

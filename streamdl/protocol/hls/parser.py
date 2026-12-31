@@ -120,6 +120,12 @@ def is_master(text: str) -> bool:
     return "#EXT-X-STREAM-INF" in text
 
 
+def pixels(resolution: str) -> int:
+    """"1920x1080" → 像素數；沒有或格式不符時為 0"""
+    width, _, height = resolution.lower().partition("x")
+    return int(width) * int(height) if width.isdigit() and height.isdigit() else 0
+
+
 def parse_master(text: str, url: str) -> MasterPlaylist:
     master = MasterPlaylist(url=url)
     lines = [l.strip() for l in text.splitlines()]

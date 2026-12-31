@@ -65,7 +65,7 @@ class BrowserWatchExtractor(InfoExtractor):
                 checked_pages.add(current)
                 await self._prepare_site(current, browser, ctx, prepared)
                 site = self._site_extractor(current)
-                if site is not None:
+                if site is not None and site.config.name not in ctx.declined:
                     await log.info(f"偵測到 {site.config.name} 頁面，交由專用提取器處理：{current}")
                     return await self._handoff(site, current, browser, ctx)
 

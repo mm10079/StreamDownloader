@@ -58,6 +58,7 @@ class ExtractContext:
     sessions: SessionManager
     browsers: list["BaseBrowser"] = field(default_factory=list)
     handoff: Optional["BaseBrowser"] = None     # 瀏覽器監控交給網站提取器沿用的瀏覽器
+    declined: set[str] = field(default_factory=set)     # 改走預設下載方式的提取器，瀏覽器監控不再交給它
     stop: asyncio.Event = field(default_factory=asyncio.Event)   # 使用者按 Ctrl+C（軟停止）
 
     def new_session(self, headers: Optional[dict] = None) -> Session:
