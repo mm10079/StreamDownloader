@@ -68,8 +68,14 @@ async def run_ffmpeg(exe: str, args: list[str], label: str, cwd: Optional[Path] 
                         completed=min(state["done"], t) if t else state["done"], total=t or None,
                         message=f"{label} {hms(state['done'])} / {hms(t) if t else '?'} {speed}")
 
-    await asyncio.gather(read_stderr(), read_progress())
-    code = await proc.wait()
+    try:
+        await asyncio.gather(read_stderr(), read_progress())
+        code = await proc.wait()
+    except BaseException:       # 中斷下載：ffmpeg 不可在背景繼續寫檔
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        raise
     if code == 0:
         await progress.done(done or f"{label} 完成")
     else:
@@ -107,8 +113,12 @@ async def merge_playlist(playlist: Path, output: Path, ffmpeg: str = "ffmpeg",
         delay_audio = ["-itsoffset", f"{audio_offset:.3f}"] if audio_offset > 0.0005 else []
         args = [*input_opts, *delay_video, "-i", str(playlist.resolve()),
                 *input_opts, *delay_audio, "-i", str(audio.resolve()), "-map", "0:v?", "-map", "1:a"]
-    code, err = await run_ffmpeg(exe, [*args, "-c", "copy", str(tmp.resolve())],
-                                 label=f"合併 {output.name}", done=f"合併完成：{output}")
+    try:
+        code, err = await run_ffmpeg(exe, [*args, "-c", "copy", str(tmp.resolve())],
+                                     label=f"合併 {output.name}", done=f"合併完成：{output}")
+    except asyncio.CancelledError:
+        tmp.unlink(missing_ok=True)
+        raise
     if code != 0:
         tmp.unlink(missing_ok=True)
         await log.error(f"ffmpeg 合併失敗（{code}）：{_error_lines(err)}")
@@ -134,7 +144,11 @@ async def mux_tracks(inputs: list[Path], output: Path, ffmpeg: str = "ffmpeg") -
     for i in range(len(inputs)):
         args += ["-map", f"{i}"]
     args += ["-c", "copy", str(tmp.resolve())]
-    code, err = await run_ffmpeg(exe, args, label=f"合併 {output.name}", done=f"合併完成：{output}")
+    try:
+        code, err = await run_ffmpeg(exe, args, label=f"合併 {output.name}", done=f"合併完成：{output}")
+    except asyncio.CancelledError:
+        tmp.unlink(missing_ok=True)
+        raise
     if code != 0:
         tmp.unlink(missing_ok=True)
         await log.error(f"ffmpeg 合併失敗（{code}）：{_error_lines(err)}")
