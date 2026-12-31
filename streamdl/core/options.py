@@ -57,6 +57,10 @@ class Options(BaseModel):
     account: str = Field(default_factory=lambda: os.environ.get("STREAMDL_ACCOUNT", ""), description="網站登入帳號")
     password: str = Field(default_factory=lambda: os.environ.get("STREAMDL_PASSWORD", ""), description="網站登入密碼")
 
+    # 依網站分別提供的帳密（API / GUI 用，CLI 沒有對應參數）：{提取器名稱: {"account": …, "password": …}}
+    # 提供時（即使是空的）account / password 不再使用：每個網站提取器只拿得到自己的那一組
+    accounts: Optional[dict[str, dict[str, str]]] = Field(default=None, repr=False, description="各網站帳密")
+
     # 網站內容
     media: bool = Field(default=True, description="下載影音串流")
     attachment: bool = Field(default=True, description="下載附件（留言、禮物、票券資訊、圖片等）")

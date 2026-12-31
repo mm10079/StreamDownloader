@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..extractor import ExtractContext, LOAD_ERRORS, find_extractor, load_plugins
+from ..extractor._extractor import options_for
 from ..fetcher import FetchRequest, create_fetcher, fetch_with_retry
 from ..postprocess import merge_playlist
 from ..postprocess.cleanup import has_decrypted, remove_backup
@@ -123,6 +124,7 @@ class Pipeline:
             return None
         self.extractor_name = extractor.config.name or type(extractor).__name__
         await log.info(f"使用提取器：{self.extractor_name}")
+        self.ctx.options = options_for(self.options, extractor, url)     # 帳密只交給對應的網站
         try:
             return await extractor.extract(url, self.ctx)
         except asyncio.CancelledError:

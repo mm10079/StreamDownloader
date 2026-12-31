@@ -4,6 +4,7 @@ import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, List, Optional
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
@@ -31,6 +32,24 @@ class ExtractorConfig(BaseModel):
     need_driver: bool = False               # 是否需要啟動瀏覽器
     need_single_driver_session: bool = False  # 每個視角是否需要獨立 session（Session.fork）
     need_auth: bool = False
+
+    # 前端顯示與帳密範圍（外掛可省略，省略時以 name / description 顯示）
+    display_name: str = ""
+    url_types: List[str] = []               # 支援的網址類型（給使用者看的說明）
+    domains: List[str] = []                 # 帳密只交給這些網域（含子網域）的網址
+
+
+def options_for(options: Options, extractor: "InfoExtractor", url: str) -> Options:
+    """依網站取出帳密。options.accounts 為 None（CLI、直接呼叫 API）時維持原本的 account / password；
+    否則只有「這個提取器」且「網址屬於它的網域」時才填入，其他情況一律清空"""
+    if options.accounts is None:
+        return options
+    config = extractor.config
+    host = (urlsplit(url).hostname or "").lower()
+    trusted = any(host == d or host.endswith("." + d) for d in config.domains) if config.domains else True
+    entry = options.accounts.get(config.name) if config.need_auth and trusted else None
+    entry = entry or {}
+    return options.model_copy(update={"account": entry.get("account", ""), "password": entry.get("password", "")})
 
 
 @dataclass

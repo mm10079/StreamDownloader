@@ -85,6 +85,9 @@ SYNC_INTERVAL = 10
 class SingularLiveExtractor(InfoExtractor):
     config = ExtractorConfig(
         name="singular-live",
+        display_name="SINGULAR LIVE",
+        url_types=["活動頁 /event/detail/…", "播放頁 /play/…"],
+        domains=["singular-live.thinkr.jp"],
         description="SINGULAR LIVE 直播 / 存檔（ULIZA 播放器）與附件",
         valid_url_regex=DOMAIN_RE + r"/[a-z]{2}(?:-[A-Za-z]+)?/(?:event/detail|play)/",
         site_url_regex=DOMAIN_RE,

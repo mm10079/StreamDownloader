@@ -40,6 +40,9 @@ class ZanError(Exception):
 class ZanLiveExtractor(InfoExtractor):
     config = ExtractorConfig(
         name="zan-live",
+        display_name="ZAN-LIVE",
+        url_types=["活動頁 /live/detail/…", "直播間 /live/play/…"],
+        domains=["zan-live.com"],
         description="ZAN-LIVE 直播 / 存檔，含多視角與附件",
         valid_url_regex=DOMAIN_RE + r"/(?:[A-Za-z-]+/)?live/(?:detail|play)/",
         priority=10,

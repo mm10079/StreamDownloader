@@ -23,6 +23,7 @@ import asyncio
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any, Optional
 
 from ....core.models import AttachmentKind, AttachmentSpec, MediaJob, StreamKind, StreamSpec
@@ -99,6 +100,9 @@ done({state: verified ? 'waiting' : 'verifying', turnstile});
 class ZaikoExtractor(InfoExtractor):
     config = ExtractorConfig(
         name="zaiko",
+        display_name="zaiko",
+        url_types=["活動頁", "電子票券頁", "直播間"],
+        domains=["zaiko.io"],
         description="zaiko 線上直播 / 存檔（進入直播間擷取串流）與附件",
         valid_url_regex=VALID_URL_RE,
         site_url_regex=SITE_RE,
@@ -363,6 +367,10 @@ class ZaikoExtractor(InfoExtractor):
         announced = hinted = False
         status: dict = {}
         while time.monotonic() - start < LOGIN_READY_WAIT and not ctx.stop.is_set():
+            host = urlsplit(await asyncio.to_thread(lambda: browser.current_url)).hostname or ""
+            if not (host == "zaiko.io" or host.endswith(".zaiko.io")):
+                await asyncio.sleep(POLL)       # 被導到其他網站：不填帳密
+                continue
             now = time.monotonic()
             allow = form_at is not None and now - form_at >= FORM_SETTLE
             try:

@@ -14,7 +14,7 @@ from ...core.models import MediaJob, StreamKind, StreamSpec
 from ...session import Session
 from ...utils import log
 from ...utils.paths import sanitize_filename
-from .._extractor import ExtractContext, ExtractorConfig, InfoExtractor
+from .._extractor import ExtractContext, ExtractorConfig, InfoExtractor, options_for
 from .direct import DirectExtractor
 
 START_PAGE = "https://www.google.com/"
@@ -33,6 +33,8 @@ class BrowserWatchError(Exception):
 class BrowserWatchExtractor(InfoExtractor):
     config = ExtractorConfig(
         name="browser",
+        display_name="瀏覽器監控",
+        url_types=["其他網頁", "網址留空"],
         description="開啟瀏覽器，監控頁面中的 m3u8 / mpd",
         priority=2000,          # 所有提取器都不符合時才使用
         need_driver=True,
@@ -95,16 +97,21 @@ class BrowserWatchExtractor(InfoExtractor):
             if name in prepared or not ext.match_site(url):
                 continue
             prepared.add(name)
+            original = ctx.options
+            ctx.options = options_for(original, ext, url)       # 只帶入這個網站的帳密
             try:
                 await ext.prepare_browser(url, browser, ctx)
             except Exception as e:
                 await log.warning(f"{name}：瀏覽器準備失敗（{type(e).__name__}: {e}），請手動登入")
+            finally:
+                ctx.options = original
 
     @staticmethod
     async def _handoff(site: InfoExtractor, url: str, browser, ctx: ExtractContext) -> MediaJob:
         """監控用瀏覽器交給專用提取器沿用（不重開，保留登入、擴充功能與 VPN 連線）；
         提取器沒有使用時關閉，避免殘留空白視窗並釋放固定設定檔"""
         ctx.handoff = browser
+        ctx.options = options_for(ctx.options, site, url)
         try:
             return await site.extract(url, ctx)
         finally:
