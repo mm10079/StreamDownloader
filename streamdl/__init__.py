@@ -3,7 +3,7 @@
     import streamdl
     result = streamdl.download("https://example.com/master.m3u8", output="downloads")
 """
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 __release_date__ = "2026-12-31"      # 與版本號一起改；GUI 離線顯示
 
 from .api import adownload, download
