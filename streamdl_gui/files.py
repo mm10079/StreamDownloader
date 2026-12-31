@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from typing import Iterable
 
+from streamdl.utils.paths import long_path, path_exists, path_isdir
+
 MAX_PATH = 259      # SHFileOperation 不支援更長的路徑
 
 
@@ -15,7 +17,7 @@ class FileError(Exception):
 
 def top_level(paths: Iterable) -> list[Path]:
     """存在的項目；已包含在另一個資料夾項目中的不重複列出"""
-    found = sorted({Path(p) for p in paths if Path(p).exists()}, key=lambda p: len(p.parts))
+    found = sorted({Path(p) for p in paths if path_exists(p)}, key=lambda p: len(p.parts))
     result: list[Path] = []
     for path in found:
         if not any(parent in path.parents for parent in result):
@@ -32,7 +34,7 @@ def prune(dirs: Iterable) -> None:
     """移除下載時建立、現在已經空了的資料夾"""
     for folder in sorted({Path(d) for d in dirs}, key=lambda p: len(p.parts), reverse=True):
         try:
-            folder.rmdir()      # 只有空資料夾會成功
+            os.rmdir(long_path(folder))     # 只有空資料夾會成功
         except OSError:
             pass
 
@@ -40,9 +42,11 @@ def prune(dirs: Iterable) -> None:
 def _too_long(path: Path) -> bool:
     if len(str(path)) > MAX_PATH:
         return True
-    if path.is_dir():
-        for root, dirs, names in os.walk("\\\\?\\" + str(path)):
-            if any(len(os.path.join(root, n)) - 4 > MAX_PATH for n in dirs + names):
+    if path_isdir(path):
+        base = long_path(path)
+        extra = len(base) - len(str(path))      # 前綴不算在長度內
+        for root, dirs, names in os.walk(base):
+            if any(len(os.path.join(root, n)) - extra > MAX_PATH for n in dirs + names):
                 return True
     return False
 
@@ -75,7 +79,7 @@ def recycle(paths: Iterable) -> None:
         code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
     finally:
         ctypes.windll.ole32.CoUninitialize()
-    left = [p for p in items if p.exists()]
+    left = [p for p in items if path_exists(p)]
     if code or op.fAnyOperationsAborted or left:
         raise FileError(f"無法移到資源回收筒（代碼 {code}），尚未刪除：{left[0] if left else items[0]}")
 
@@ -88,7 +92,7 @@ def plan_move(paths: Iterable, source, destination) -> list[tuple[Path, Path]]:
     for old, new in pairs:
         if within(new, old) or new == old:
             raise FileError(f"不能移到自己裡面：{new}")
-        if new.exists():
+        if path_exists(new):
             raise FileError(f"目的地已有同名項目，沒有移動任何檔案：{new}")
     return pairs
 
@@ -100,11 +104,11 @@ def move(pairs: list[tuple[Path, Path]]) -> None:
     copied: list[tuple[Path, Path]] = []
     try:
         for old, new in pairs:
-            if new.exists():
+            if path_exists(new):
                 raise FileError(f"目的地已有同名項目：{new}")
-            new.parent.mkdir(parents=True, exist_ok=True)
+            os.makedirs(long_path(new.parent), exist_ok=True)
             try:
-                os.rename(old, new)
+                os.rename(long_path(old), long_path(new))
                 renamed.append((old, new))
             except OSError as e:
                 if e.errno != errno.EXDEV and getattr(e, "winerror", None) != 17:
@@ -115,28 +119,24 @@ def move(pairs: list[tuple[Path, Path]]) -> None:
         for old, new in copied:
             _remove(new)        # 只會是本次複製出來的內容（開始前確認過不存在）
         for old, new in reversed(renamed):
-            os.rename(new, old)
+            os.rename(long_path(new), long_path(old))
         raise FileError(f"移動失敗，原檔保留：{e}") from e
     for old, _ in copied:
         _remove(old)
 
 
-def _long(path: Path) -> str:
-    return "\\\\?\\" + str(path) if sys.platform == "win32" else str(path)
-
-
 def _copy(old: Path, new: Path) -> None:
-    if old.is_dir():
-        shutil.copytree(_long(old), _long(new))
+    if path_isdir(old):
+        shutil.copytree(long_path(old), long_path(new))
     else:
-        shutil.copy2(_long(old), _long(new))
+        shutil.copy2(long_path(old), long_path(new))
 
 
 def _remove(path: Path) -> None:
-    if os.path.isdir(_long(path)):
-        shutil.rmtree(_long(path), ignore_errors=True)
+    if path_isdir(path):
+        shutil.rmtree(long_path(path), ignore_errors=True)
     else:
         try:
-            os.remove(_long(path))
+            os.remove(long_path(path))
         except OSError:
             pass

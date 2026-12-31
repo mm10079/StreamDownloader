@@ -1,5 +1,8 @@
+import os
 import re
 import html
+import stat
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -9,6 +12,32 @@ _RESERVED = {
     *(f"COM{i}" for i in range(1, 10)),
     *(f"LPT{i}" for i in range(1, 10)),
 }
+
+
+def long_path(path) -> str:
+    """Windows 上加 \\\\?\\ 前綴的絕對路徑：沒有開啟長路徑支援時，超過 260 字元的路徑只能這樣存取"""
+    text = os.path.abspath(path)
+    if sys.platform != "win32" or text.startswith("\\\\?\\"):
+        return text
+    if text.startswith("\\\\"):     # 網路路徑 \\\\server\\share
+        return "\\\\?\\UNC\\" + text[2:]
+    return "\\\\?\\" + text
+
+
+def path_exists(path) -> bool:
+    """長路徑也判斷得到的 exists()（一般的 exists() 會把它當成不存在）"""
+    try:
+        os.stat(long_path(path))
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def path_isdir(path) -> bool:
+    try:
+        return stat.S_ISDIR(os.stat(long_path(path)).st_mode)
+    except (OSError, ValueError):
+        return False
 
 
 def sanitize_filename(name: str, max_length: int = 200) -> str:

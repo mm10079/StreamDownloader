@@ -6,6 +6,7 @@ TaskGroup 結束即代表全部完成，不需要毒藥丸 / soft_stop。
 """
 import asyncio
 import json
+import os
 import traceback
 from pathlib import Path
 from typing import Optional
@@ -20,7 +21,8 @@ from ..protocol import StreamContext, StreamError, StreamResult, protocol_for
 from ..protocol.base import SelectionCancelled
 from ..session import SessionManager
 from ..utils import log, runlog
-from ..utils.paths import StreamPaths, sanitize_filename, sniff_extension, url_basename
+from ..utils.paths import (StreamPaths, long_path, path_exists, sanitize_filename, sniff_extension,
+                           url_basename)
 from . import claims
 from .models import AttachmentKind, AttachmentSpec, MediaJob, StreamKind, StreamSpec
 from .options import Options
@@ -46,7 +48,8 @@ def _same_source(backup: Path, url: str) -> bool:
         return f"{parts.netloc}{parts.path}".casefold()
 
     sources = []
-    for store in (backup / "store.json", *backup.glob("*/store.json")):
+    root = Path(long_path(backup))      # 標題很長時一般路徑讀不到
+    for store in (root / "store.json", *root.glob("*/store.json")):
         try:
             sources.append(json.loads(store.read_text(encoding="utf-8")).get("source_url") or "")
         except (OSError, ValueError, AttributeError):
@@ -241,21 +244,22 @@ class Pipeline:
         outputs += [o.with_name(o.stem + ".merging" + o.suffix) for o in outputs]
         outputs += [o.with_name(o.name + ".part") for o in outputs]
         backup = paths.backup
-        created = [p for p in (backup, *outputs) if not p.exists()]
-        if backup.exists() and _same_source(backup, stream.url):
+        created = [p for p in (backup, *outputs) if not path_exists(p)]
+        if path_exists(backup) and _same_source(backup, stream.url):
             created.append(backup)          # 同一來源的續傳資料
         await self._files(used=[backup], created=created)
 
     async def _files(self, used=(), created=()) -> None:
-        base = Path(self.options.output).resolve()
+        # 用 abspath：resolve() 會讀磁碟（長路徑可能失敗），也會把對應的網路磁碟換成 UNC 路徑
+        base = Path(os.path.abspath(self.options.output))
         dirs = set()                        # 尚不存在的上層資料夾：清空後可一併移除
         for path in created:
-            parent = Path(path).resolve().parent
-            while parent != base and base in parent.parents and not parent.exists():
+            parent = Path(os.path.abspath(path)).parent
+            while parent != base and base in parent.parents and not path_exists(parent):
                 dirs.add(parent)
                 parent = parent.parent
-        await log.state("files", used=[str(Path(p).resolve()) for p in used],
-                        created=[str(Path(p).resolve()) for p in created], dirs=sorted(map(str, dirs)))
+        await log.state("files", used=[os.path.abspath(p) for p in used],
+                        created=[os.path.abspath(p) for p in created], dirs=sorted(map(str, dirs)))
 
     async def _remove_backup(self, stream: StreamSpec, backup: Path, outcome: StreamOutcome) -> None:
         """--no-keep-backup：成功完成後刪除備份；開啟同步解密時保留解密結果。
@@ -280,9 +284,9 @@ class Pipeline:
             if not claims.claim(dest, self):
                 await log.warning(f"另一個進行中的下載正在寫入同一個附件，略過：{dest}")
                 return AttachmentOutcome(dest, False, item.url)
-            if not dest.exists():
+            existed = path_exists(dest)
+            if not existed:
                 await self._files(created=[dest, self.fetcher.part_path(dest)])
-            existed = dest.exists()
             if item.kind is AttachmentKind.JSON:
                 dest.write_text(json.dumps(item.data, ensure_ascii=False, indent=2), encoding="utf-8")
                 return AttachmentOutcome(dest, True)
@@ -293,7 +297,7 @@ class Pipeline:
                 done = next((p for p in dest.parent.glob(dest.name + ".*") if p.suffix != ".part"), None)
                 if done is not None:
                     return AttachmentOutcome(done, True, item.url)
-            if dest.exists():
+            if path_exists(dest):
                 return AttachmentOutcome(dest, True, item.url)
             res = await fetch_with_retry(self.fetcher, FetchRequest(url=item.url, dest=dest, session_id=item.session_id),
                                          retries=self.options.retries)

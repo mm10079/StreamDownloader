@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
-from streamdl.utils.paths import StreamPaths
+from streamdl.utils.paths import StreamPaths, long_path
 
 QUEUED, PREPARING, WAITING, DOWNLOADING, LIVE = "queued", "preparing", "waiting", "downloading", "live"
 DECRYPTING, MERGING, STOPPING, BROWSER = "decrypting", "merging", "stopping", "browser"
@@ -247,7 +247,8 @@ def _stream_identity(url: str) -> str:
 def _used_on_disk(output: Path, title: str, url: str) -> bool:
     """備份資料夾中已有另一個來源的續傳資料"""
     backup = StreamPaths(output, title).backup
-    stores = [backup / "store.json", *backup.glob("*/store.json")]
+    root = Path(long_path(backup))      # 標題很長時一般路徑讀不到
+    stores = [root / "store.json", *root.glob("*/store.json")]
     sources = []
     for store in stores:
         try:

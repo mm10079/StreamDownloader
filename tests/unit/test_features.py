@@ -251,7 +251,7 @@ def test_failed_move_keeps_the_originals(tmp_path, monkeypatch, cross_device):
     def rename(old, new):
         if cross_device:
             raise OSError(files.errno.EXDEV, "cross device")
-        if Path(old) == second:
+        if Path(old).name == second.name:
             raise PermissionError("使用中")
         real_rename(old, new)
 

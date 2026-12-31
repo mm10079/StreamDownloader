@@ -21,7 +21,7 @@ from streamdl import __version__
 from streamdl.core.options import Options
 from streamdl.utils import runlog
 from streamdl.utils.log import AskRequest
-from streamdl.utils.paths import default_log_dir
+from streamdl.utils.paths import default_log_dir, path_isdir
 
 from . import config, files, secret, sites, tasks, theme, unlock, update
 from .runner import DownloadRunner
@@ -964,7 +964,7 @@ class App(tk.Tk):
             self.menu.destroy()
         self._select(task_id)
         self.menu = PopupMenu(self, self.style, [
-            ("開啟資料夾", self._folder(task).is_dir(), lambda: _open_path(self._folder(task))),
+            ("開啟資料夾", path_isdir(self._folder(task)), lambda: _open_path(self._folder(task))),
             ("移動路徑…", not task.locked, lambda: self.move_task(task)),
             ("刪除任務…", not task.locked, lambda: self.delete_task(task)),
         ], x, y)
