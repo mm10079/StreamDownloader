@@ -11,6 +11,7 @@
   - ZIP 匯入外掛（AIT-49，分支 `feature/plugin-import`，疊在 `feature/gui-redesign` 上）
   - 核心：進度事件加 `stage`、新增 `state` 事件；同時下載的保護（同名輸出、瀏覽器啟動、提取器載入、記錄檔名）
   - `CLAUDE.md` 拆成 `AGENTS.md` 與 `STATUS.md`；新增 `.gitignore`
+  - 測試可平行執行（`pytest-xdist`，指令見 `AGENTS.md`）：4 個程序約 1 分鐘。Tcl/Tk 偶發讀不到啟動檔會讓 GUI 測試被略過，已在 `tests/conftest.py` 重試
 - 決定：兩套配色可切換、更新先通知按下才下載、佇列可同時多任務。原因：mm10079 於 AIT-49 選定
 - 尚未實測：真實網站（ZAN-LIVE / SINGULAR LIVE / zaiko / Twitter Space）在佇列中下載與等待開播；多個任務同時需要瀏覽器（第二個使用設定檔副本，可能需要重新登入）；由已發布的舊版 GUI exe 實際更新到新版；高 DPI（150% 以上）版面；各網站帳號實際登入；跨磁碟移動、網路磁碟的資源回收筒
 - mm10079 於 AIT-49 選定：外掛先做 ZIP 匯入；預覽播放呼叫已安裝的 mpv / VLC；猴子腳本、贊助頁簽先不做

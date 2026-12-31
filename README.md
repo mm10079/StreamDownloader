@@ -309,7 +309,7 @@ streamdl.download(url, progress_hook=hook)
 
 ```bash
 pip install -e ".[browser,dev]"
-python -m pytest            # 測試（不需要網路、Chrome 或 ffmpeg）
+python -m pytest -n 4 --dist loadfile   # 測試（不需要網路、Chrome 或 ffmpeg）；省略 -n 之後的參數則依序執行
 python -m streamdl --help   # 從原始碼執行
 ```
 
