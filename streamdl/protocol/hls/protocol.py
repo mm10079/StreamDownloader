@@ -613,6 +613,7 @@ class HlsProtocol(StreamProtocol):
         ext = Path(done[0].filename).suffix.lstrip(".").lower()
         output = self.paths.final("m4a" if ext in AUDIO_EXTS and self.audio is None else "mp4")
         if self._progress:
+            await self._update_progress()      # 前端顯示的片段數以收尾時為準
             msg = f"[{self.name}] 完成 {len(done)} 個片段" + (f"，失敗 {len(failed)} 個" if failed else "")
             await (self._progress.fail(msg) if failed else self._progress.done(msg))
         result = StreamResult(complete=not failed, output=output, playlist=playlist, failed=[s.url for s in failed])

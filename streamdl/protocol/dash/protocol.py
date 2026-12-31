@@ -372,6 +372,7 @@ class DashProtocol(StreamProtocol):
             failed += [s.url for s in bad]
             msg = f"[{track.title}] 完成 {len(track.store) - len(bad)} 個片段" + (f"，失敗 {len(bad)} 個" if bad else "")
             if track.progress:
+                await track.update_progress()
                 await (track.progress.fail(msg) if bad else track.progress.done(msg))
 
         audio_only = all(t.kind == "audio" for t in self.tracks)
