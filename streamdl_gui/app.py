@@ -53,6 +53,8 @@ DEBUG_CHECKS = [
 PLUGIN_TAB = "外掛"           # 需解鎖「外掛」才顯示
 TABS = ["一般", "下載內容", "網站帳號", "網路與解密", "除錯與記錄", PLUGIN_TAB, "關於與更新"]
 PAGES = ["下載佇列", "設定", "支援"]
+# 支援頁的小標籤：(文字色, 底色)
+TAG_COLORS = {"原生": ("queue", "queue_bg"), "外掛": ("live", "live_bg"), "需要登入": ("wait", "wait_bg")}
 QUALITY_MODES = [("highest", "最高"), ("lowest", "最低"), ("index", "輸入次序"), ("ask", "手動選擇")]
 MAX_CONCURRENCY = 32
 LEVEL_TAGS = {"DEBUG": "debug", "INFO": "info", "WARNING": "warning", "ERROR": "error"}
@@ -460,12 +462,19 @@ class App(tk.Tk):
             Button(box, s, "刪除舊帳號", self._drop_legacy).pack(side="right", padx=s.px(8), pady=s.px(6))
             text(box, f"舊版帳號「{self.legacy['account'] or '（只有密碼）'}」尚未指定網站，下載不會使用", "small",
                  "text").pack(side="left", fill="x", expand=True, padx=s.px(8))
-        for site in (x for x in self._sites()[0] if x.login):
+        # 帳密以 name 區分：同名的原生與外掛共用一列（取比對順序在前的），名稱不同的各自一列
+        by_name: dict[str, sites.Site] = {}
+        for found in self._sites()[0]:
+            if found.login:
+                by_name.setdefault(found.name, found)
+        titles = [x.title for x in by_name.values()]
+        for site in by_name.values():
             row += 1
             entry_ = self.accounts.get(site.name)
             info = tk.Frame(f, bg=f["bg"])
             info.grid(row=row, column=0, sticky="ew", pady=s.px(8))
-            text(info, site.title, "bold", "text").pack(fill="x")
+            shown = site.title if titles.count(site.title) == 1 else f"{site.title}（{site.name}）"
+            text(info, shown, "bold", "text").pack(fill="x")
             status = "未設定" if not entry_ else entry_["account"] + (
                 "（密碼已記住）" if entry_["remember"] and entry_["password"] else
                 "（密碼只保留到關閉程式）" if entry_["password"] else "（沒有密碼）")
@@ -820,7 +829,7 @@ class App(tk.Tk):
         }
         url_entry = self._field(body, 0, "網址", fields["url"], width=58)[1]
         if pasted:
-            kind = "・直接網址（DASH）" if ".mpd" in url.lower() else "・直接網址（HLS）" if ".m3u8" in url.lower() else ""
+            kind = "・串流網址（DASH）" if ".mpd" in url.lower() else "・串流網址（HLS）" if ".m3u8" in url.lower() else ""
             hint = f"已從剪貼簿帶入{kind}"
         else:
             hint = "網址留空：開啟瀏覽器，手動前往播放頁面"
@@ -870,7 +879,7 @@ class App(tk.Tk):
         if task.overrides["title"] != overrides["title"]:
             self._append_log(f"「{overrides['title']}」已被其他下載使用，改用「{task.overrides['title']}」",
                              "warning", task.id)
-        self._append_log(f"加入佇列：{url or '（開啟瀏覽器監控）'}", "info", task.id)
+        self._append_log(f"加入佇列：{url or '（開啟瀏覽器捕捉）'}", "info", task.id)
         self.show_page(PAGES[0])
         self._refresh_queue()
         return task
@@ -1428,28 +1437,79 @@ class App(tk.Tk):
         loaded, errors = self._sites()
         inner, wheel = self._scroll_area(page, c["bg"], padx=(s.px(16), s.px(6)), pady=s.px(10))
 
-        def card(title: str, tag: str, detail: str, color: str = "line") -> None:
+        def small(parent, value: str, color: str = "text", bg: str = "panel") -> tk.Label:
+            return tk.Label(parent, text=value, font=s.fonts["small"], fg=c[color], bg=c[bg], justify="left",
+                            anchor="w")
+
+        def chips(parent, tags: list[str], side: str) -> None:
+            for tag in (tags[::-1] if side == "right" else tags):
+                fg, bg = TAG_COLORS[tag]
+                chip = small(parent, tag, fg, bg)
+                chip.configure(anchor="center")
+                chip.pack(side=side, anchor="n", ipadx=s.px(5),
+                          padx=(s.px(6), 0) if side == "right" else (0, s.px(6)))
+
+        def wrapping(label: tk.Label, **pack) -> None:
+            label.pack(**pack)
+            label.bind("<Configure>", lambda e: label.configure(wraplength=max(e.width - 4, 100)))
+
+        def heading(value: str) -> None:
+            label = small(inner, value, "text", "queue_bg")
+            label.configure(anchor="center")
+            label.pack(anchor="w", ipadx=s.px(8), ipady=s.px(1), pady=(s.px(4), s.px(6)))
+
+        def card(title: str, tags: list[str], color: str = "line") -> tk.Frame:
             box = tk.Frame(inner, bg=c["panel"], highlightthickness=1, highlightbackground=c[color])
             box.pack(fill="x", pady=(0, s.px(6)))
             head = tk.Frame(box, bg=c["panel"])
-            head.pack(fill="x", padx=s.px(12), pady=(s.px(6), 0))
-            tk.Label(head, text=tag, font=s.fonts["small"], fg=c["dim"], bg=c["panel"]).pack(side="right")
-            tk.Label(head, text=title, font=s.fonts["bold"], fg=c["text"], bg=c["panel"], anchor="w").pack(side="left")
-            body = tk.Label(box, text=detail, font=s.fonts["small"], fg=c["text"], bg=c["panel"], justify="left",
-                            anchor="w")
-            body.pack(fill="x", padx=s.px(12), pady=(0, s.px(6)))
-            body.bind("<Configure>", lambda e: body.configure(wraplength=max(e.width - 4, 100)))
-            for widget in (box, head, body, *head.winfo_children()):
-                widget.bind("<MouseWheel>", wheel)
+            head.pack(fill="x", padx=s.px(12), pady=s.px(6))
+            chips(head, tags, "right")      # 先放標籤：視窗很窄時換行的是名稱
+            label = tk.Label(head, text=title, font=s.fonts["bold"], fg=c["text"], bg=c["panel"], anchor="w",
+                             justify="left")
+            wrapping(label, side="left", fill="x", expand=True)
+            return box
 
+        groups = sites.group(loaded)
         self.support_cards = []
-        for site in loaded:
-            tag = ("需要登入" if site.login else "不需登入") + ("・外掛" if site.plugin else "")
-            card(site.title, tag, "支援：" + site.url_types)
-            self.support_cards.append((site.title, tag))
-        for name, reason in errors.items():
-            card(name, "載入失敗", reason or name, "err")
-            self.support_cards.append((name, "載入失敗"))
+        for section in sites.SECTIONS:
+            members = [g for g in groups if g.section == section]
+            if not members:
+                continue
+            heading(section)
+            for entry_ in members:
+                tags = entry_.origins + ([sites.LOGIN] if entry_.login else [])
+                box = card(entry_.title, tags)
+                lines = []
+                for site, note in zip(entry_.items, entry_.notes):
+                    row = tk.Frame(box, bg=c["panel"])
+                    row.pack(fill="x", padx=s.px(12), pady=(0, s.px(6)))
+                    sub_tags = []
+                    if len(entry_.items) > 1:       # 只有一個子功能時，標籤已經在標題列
+                        sub_tags = ["外掛" if site.plugin else "原生"] + ([sites.LOGIN] if site.login else [])
+                        chips(row, sub_tags, "left")
+                    detail = (f"{site.title}　" if len(entry_.items) > 1 else "") + "支援：" + site.url_types
+                    body = tk.Frame(row, bg=c["panel"])
+                    body.pack(side="left", fill="x", expand=True)
+                    wrapping(small(body, detail), fill="x")
+                    if note:
+                        wrapping(small(body, note, "stop" if "不" in note else "done"), fill="x")
+                    lines.append((detail, sub_tags, note))
+                self.support_cards.append((entry_.title, section, tags, lines))
+        if errors:
+            heading("載入失敗")
+            for name, reason in errors.items():
+                box = card(name, [], "err")
+                row = tk.Frame(box, bg=c["panel"])
+                row.pack(fill="x", padx=s.px(12), pady=(0, s.px(6)))
+                wrapping(small(row, reason or name), fill="x")
+                self.support_cards.append((name, "載入失敗", [], [(reason or name, [], "")]))
+
+        def bind_wheel(widget) -> None:
+            widget.bind("<MouseWheel>", wheel)
+            for child in widget.winfo_children():
+                bind_wheel(child)
+
+        bind_wheel(inner)
 
     def _clear_done(self) -> None:
         self.queue.clear_done()

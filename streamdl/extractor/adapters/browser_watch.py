@@ -1,4 +1,4 @@
-"""瀏覽器監控提取器（舊版 nonspecific + AdapterDispatchCenter）
+"""瀏覽器捕捉提取器（舊版 nonspecific + AdapterDispatchCenter）
 
 沒有輸入網址、或網址沒有專用提取器時使用：
 1. 開啟瀏覽器，使用者自行登入、前往播放頁面並開始播放
@@ -33,9 +33,9 @@ class BrowserWatchError(Exception):
 class BrowserWatchExtractor(InfoExtractor):
     config = ExtractorConfig(
         name="browser",
-        display_name="瀏覽器監控",
+        display_name="瀏覽器捕捉",
         url_types=["其他網頁", "網址留空"],
-        description="開啟瀏覽器，監控頁面中的 m3u8 / mpd",
+        description="開啟瀏覽器，捕捉頁面中的 m3u8 / mpd",
         priority=2000,          # 所有提取器都不符合時才使用
         need_driver=True,
     )
@@ -85,7 +85,7 @@ class BrowserWatchExtractor(InfoExtractor):
                 return await self._build_job(ctx, browser, current, accepted)
             await asyncio.sleep(POLL)
 
-        await log.info("已停止監控")
+        await log.info("已停止捕捉")
         return MediaJob()
 
     @staticmethod
