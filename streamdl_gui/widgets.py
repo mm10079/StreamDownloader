@@ -138,7 +138,8 @@ class Check(_Bound):
             note = tk.Label(self, text=tip, font=style.fonts["small"], bg=self["bg"], fg=c["dim"],
                             justify="left", anchor="w")
             note.grid(row=1, column=1, sticky="w", padx=style.px(6))
-            note.bind("<Configure>", lambda e: note.configure(wraplength=max(self.winfo_width() - size * 2, 200)))
+            # 依所在分頁的寬度換行（元件本身的寬度會跟著長說明撐大）
+            parent.bind("<Configure>", lambda e: note.configure(wraplength=max(e.width - size * 3, 200)), add="+")
             widgets.append(note)
         for widget in widgets:
             widget.configure(cursor="hand2" if enabled else "")
@@ -301,11 +302,12 @@ class QueueList(tk.Frame):
                            font=s.fonts["body"], fill=c["dim"], justify="center", width=max(width - s.px(40), 100))
         height, gap = s.px(56), s.px(6)
         small, body, bold = s.fonts["small"], s.fonts["body"], s.fonts["bold"]
-        button_w, button_h = s.px(86), s.px(28)
+        compact = width < s.px(620)       # 很窄時進度併到第二行，按鈕縮小
+        button_w, button_h = s.px(62 if compact else 86), s.px(28)
         buttons_w = 2 * (button_w + s.px(6)) + s.px(6)
         narrow = width < s.px(760)
-        state_w = s.px(96 if narrow else 120)
-        progress_w = s.px(150 if narrow else 220)
+        state_w = s.px(66 if compact else 96 if narrow else 120)
+        progress_w = 0 if compact else s.px(150 if narrow else 220)
         for index, row in enumerate(self.rows):
             y = index * (height + gap)
             x2 = width - 1
@@ -320,16 +322,20 @@ class QueueList(tk.Frame):
             progress_right = buttons_x - s.px(8)
             state_x = progress_right - progress_w - state_w
             name_w = max(state_x - name_x - s.px(10), s.px(40))
+            full_detail = row.detail
+            if compact and row.progress != "—":
+                full_detail = f"{row.progress}　{row.detail}"
             name = ellipsize(row.name, name_w, bold.measure)
-            detail = ellipsize(row.detail, name_w, small.measure)
+            detail = ellipsize(full_detail, name_w, small.measure)
             cv.create_text(name_x, y + s.px(18), text=name, font=bold, fill=c["text"], anchor="w")
             cv.create_text(name_x, y + s.px(40), text=detail, font=small, fill=c["text"], anchor="w")
-            if name != row.name or detail != row.detail:
-                self.tips.append((0, y, state_x, y + height, f"{row.name}\n{row.detail}"))
+            if name != row.name or detail != full_detail:
+                self.tips.append((0, y, state_x, y + height, f"{row.name}\n{full_detail}"))
             cv.create_text(state_x, y + height / 2, text=row.state, font=bold, fill=c[row.color], anchor="w")
-            cv.create_text(progress_right, y + height / 2,
-                           text=ellipsize(row.progress, progress_w, body.measure), font=body,
-                           fill=c["text"], anchor="e")
+            if progress_w:
+                cv.create_text(progress_right, y + height / 2,
+                               text=ellipsize(row.progress, progress_w, body.measure), font=body,
+                               fill=c["text"], anchor="e")
             bx = x2 - s.px(8) - button_w
             for action, label in reversed(row.actions):
                 by = y + (height - button_h) // 2

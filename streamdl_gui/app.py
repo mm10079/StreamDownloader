@@ -89,7 +89,7 @@ class App(tk.Tk):
         self.title(f"StreamDownloader {__version__}")
         self._set_icon()
         self.style = self._make_style()
-        self.minsize(self.style.px(520), self.style.px(520))
+        self.minsize(self.style.px(420), self.style.px(520))
         geometry = self.settings["window"].get("geometry")
         self.geometry(geometry if isinstance(geometry, str) else f"{self.style.px(920)}x{self.style.px(660)}")
         self._build()
@@ -636,7 +636,7 @@ class App(tk.Tk):
         if task.state == tasks.QUEUED:
             actions = [("remove", "移除")]
         elif task.state == tasks.BROWSER:
-            actions = [("close", "關閉瀏覽器")]
+            actions = [("close", "關瀏覽器")]
         elif task.running:
             actions = [("stop", "強制停止" if task.stop_level else "停止")] if task.stop_level < 2 else []
         elif task.state == tasks.DONE:
