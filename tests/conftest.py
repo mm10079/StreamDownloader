@@ -11,4 +11,9 @@ def _isolated_log_dir(tmp_path_factory, monkeypatch):
         monkeypatch.setattr(gui_app, "default_log_dir", lambda: folder)
     except Exception:       # 沒有 tkinter 的環境
         pass
+    try:        # GUI 的預設輸出資料夾跟著啟動位置：不可寫進專案目錄
+        import streamdl_gui.config as gui_config
+        monkeypatch.setattr(gui_config, "START_DIR", tmp_path_factory.mktemp("start"))
+    except Exception:
+        pass
     return folder

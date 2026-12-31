@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -34,6 +35,7 @@ class Release:
     asset_url: str = ""
     size: int = 0
     sha256: str = ""
+    published: str = ""      # 發布日期（本地時區，YYYY-MM-DD）
 
     @property
     def verifiable(self) -> bool:
@@ -52,6 +54,14 @@ def is_newer(latest: str, current: str) -> bool:
     return a is not None and b is not None and a > b
 
 
+def local_date(text) -> str:
+    """GitHub 的 UTC 時間 → 本地日期；讀不出來回傳空字串"""
+    try:
+        return datetime.fromisoformat(str(text).replace("Z", "+00:00")).astimezone().date().isoformat()
+    except (ValueError, OverflowError, OSError):
+        return ""
+
+
 def _client(proxy: Optional[str]) -> httpx.Client:
     return httpx.Client(follow_redirects=True, timeout=30, proxy=proxy or None,
                         headers={"User-Agent": "StreamDownloader-updater"})
@@ -67,7 +77,8 @@ def fetch_latest(proxy: Optional[str] = None, client: Optional[httpx.Client] = N
         version = str(data["tag_name"]).lstrip("vV")
         if parse_version(version) is None:
             raise UpdateError(f"無法辨識的版本號：{data['tag_name']}")
-        release = Release(version=version, notes=str(data.get("body") or ""), page_url=PAGE_URL)
+        release = Release(version=version, notes=str(data.get("body") or ""), page_url=PAGE_URL,
+                          published=local_date(data.get("published_at")))
         for asset in data.get("assets") or []:
             url, digest = str(asset.get("browser_download_url") or ""), str(asset.get("digest") or "")
             if asset.get("name") == ASSET_NAME and url.startswith(DOWNLOAD_PREFIX):

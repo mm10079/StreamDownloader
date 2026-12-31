@@ -17,7 +17,7 @@ from pathlib import Path
 from tkinter import filedialog
 from typing import Any, Optional
 
-from streamdl import __version__
+from streamdl import __release_date__, __version__
 from streamdl.core.options import Options
 from streamdl.utils import runlog
 from streamdl.utils.log import AskRequest
@@ -129,6 +129,20 @@ class App(tk.Tk):
             self.after(50, self._sites)     # 啟動時就載入已安裝的外掛，失敗原因可在外掛頁看到
         if check_updates and self.settings["ui"]["check_updates"]:
             self.after(800, lambda: self.check_update(manual=False))
+        self.after(300, self._warn_output_fallback)
+
+    def _warn_output_fallback(self) -> None:
+        """程式所在位置不能寫入、因而用回原本的預設位置時提示（同一位置只跳一次視窗）"""
+        preferred = config.program_output()
+        current = self.vars["output"].get().strip()
+        if config.writable(preferred) or (current and not config.same_path(current, config.legacy_output())):
+            return
+        message = f"無法寫入程式所在位置：\n{preferred.parent}\n\n下載改存到：\n{config.legacy_output()}"
+        self._append_log(" ".join(message.split()), "warning")
+        if self.settings["output_notice"] != str(preferred):
+            self.settings["output_notice"] = str(preferred)
+            self._notice("輸出資料夾", message + "\n\n可在「設定 → 一般」改成其他資料夾。", link=False)
+            self.save_settings()
 
     # ================= 狀態 =================
     def _init_vars(self) -> None:
@@ -563,17 +577,19 @@ class App(tk.Tk):
         line = tk.Frame(f, bg=f["bg"])
         line.grid(row=0, column=1, sticky="w")
         tk.Label(line, text=__version__, font=s.fonts["body"], fg=s.c["text"], bg=f["bg"]).pack(side="left")
-        Button(line, s, "立即檢查更新", self.check_update).pack(side="left", padx=s.px(14))
+        tk.Label(line, text=f"更新日期 {__release_date__}", font=s.fonts["small"], fg=s.c["dim"], bg=f["bg"]).pack(
+            side="left", padx=(s.px(10), 0))
         self._label(f, "更新狀態", 1)
-        line = tk.Frame(f, bg=f["bg"])
-        line.grid(row=1, column=1, sticky="w")
-        self.update_label = tk.Label(line, font=s.fonts["bold"], fg=s.c["text"], bg=f["bg"], justify="left")
-        self.update_label.pack(side="left")
+        self.update_label = tk.Label(f, font=s.fonts["bold"], fg=s.c["text"], bg=f["bg"], justify="left", anchor="w")
+        self.update_label.grid(row=1, column=1, sticky="w")
+        line = tk.Frame(f, bg=f["bg"])      # 按鈕獨立一列：和版本、日期同列時窄視窗會被擠掉
+        line.grid(row=2, column=1, sticky="w", pady=s.px(4))
+        Button(line, s, "立即檢查更新", self.check_update).pack(side="left")
         self.update_button = Button(line, s, "查看更新", self.open_update, primary=True)
         Check(f, s, "啟動時自動檢查更新", self.auto_update_var,
               "向本專案的 GitHub Releases 查詢最新版本；只通知，按下「下載更新」才會下載").grid(
-            row=2, column=0, columnspan=3, sticky="ew", pady=s.px(10))
-        Button(f, s, "解鎖功能…", self._unlock).grid(row=3, column=0, sticky="w", pady=s.px(10))
+            row=3, column=0, columnspan=3, sticky="ew", pady=s.px(10))
+        Button(f, s, "解鎖測試功能…", self._unlock).grid(row=4, column=0, sticky="w", pady=s.px(10))
 
     def _change_theme(self) -> None:
         for window in (self.add_window, self.update_window, self.account_window, self.menu):
@@ -609,19 +625,19 @@ class App(tk.Tk):
         self.tabbar.redraw()
 
     def _unlock(self) -> None:
-        code = self._ask_string("解鎖功能", "請輸入代碼：")
+        code = self._ask_string("解鎖測試功能", "請輸入代碼：")
         if not code:
             return
         features = unlock.features_for(code)
         if not features:
-            self._message("解鎖功能", "代碼不正確")
+            self._message("解鎖測試功能", "代碼不正確")
             return
         new = [f for f in features if f not in self.unlocked]
         self.unlocked.update(features)
         self._apply_locks()
         self.save_settings()
         names = "、".join(unlock.FEATURES[f] for f in features)
-        self._message("解鎖功能", f"已解鎖：{names}" if new else f"已經解鎖過：{names}")
+        self._message("解鎖測試功能", f"已解鎖：{names}" if new else f"已經解鎖過：{names}")
 
     def _add_plugin_dir(self) -> None:
         chosen = self._system_dialog(filedialog.askdirectory, parent=self, title="選擇外掛資料夾")
@@ -858,7 +874,7 @@ class App(tk.Tk):
         """檢查設定後加入佇列；失敗時顯示原因並回傳 None"""
         url = url.strip()
         overrides: dict[str, Any] = {"title": title.strip() or tasks.DEFAULT_TITLE}
-        overrides["output"] = output.strip() or self.form_options().get("output", "downloads")
+        overrides["output"] = output.strip() or self.form_options().get("output") or str(config.default_output())
         if quality not in (None, ""):
             overrides["quality"] = quality
         if quality_mode:
@@ -888,7 +904,7 @@ class App(tk.Tk):
         options = {**self.form_options(), **task.overrides}
         if self.plugin_loaded:
             options["plugins"] = self._plugin_dirs()
-        output = Path(options.get("output") or "downloads")
+        output = Path(options.get("output") or config.default_output())
         output.mkdir(parents=True, exist_ok=True)
         task.output_dir = output
         task.base = Path(os.path.abspath(output))
@@ -1084,7 +1100,7 @@ class App(tk.Tk):
 
     # ---------------- 右鍵選單：開啟資料夾 / 移動 / 刪除 ----------------
     def _base(self, task: tasks.Task) -> Path:
-        return task.base or Path(os.path.abspath(task.overrides.get("output") or "downloads"))
+        return task.base or Path(os.path.abspath(task.overrides.get("output") or config.default_output()))
 
     def _folder(self, task: tasks.Task) -> Path:
         return Path(task.output_dir or self._base(task))
@@ -1685,7 +1701,7 @@ class App(tk.Tk):
                 self.release = release
                 skipped = release.version == self.settings["ui"]["skip_version"] and not manual
                 self.update_state = "" if skipped else "available"
-                self.update_text = f"有新版本 {release.version}"
+                self.update_text = f"有新版本 {_release_name(release)}"
             else:
                 self.release, self.update_state, self.update_text = None, "", f"已是最新版本（{__version__}）"
         elif kind == "check_failed":
@@ -1708,17 +1724,19 @@ class App(tk.Tk):
         for child in self.banner.winfo_children():
             child.destroy()
         texts = {
-            "available": f"有新版本 {self.release.version}　目前使用 {__version__}" if self.release else "",
+            "available": f"有新版本 {_release_name(self.release)}　目前使用 {__version__}" if self.release else "",
             "downloading": f"下載更新中… {self.update_percent}%",
             "ready": "更新已下載；所有任務結束、預覽關閉後會重新啟動套用",
         }
         text = texts.get(self.update_state, "")
         if text:
-            tk.Label(self.banner, text=text, font=s.fonts["bold"], fg=c["text"], bg=c["wait_bg"]).pack(
-                side="left", padx=s.px(16), pady=s.px(8))
-            if self.update_state == "available":
+            if self.update_state == "available":        # 按鈕先放：視窗很窄時換行的是文字
                 Button(self.banner, s, "稍後", self._later).pack(side="right", padx=(s.px(8), s.px(16)))
                 Button(self.banner, s, "查看更新內容", self.open_update).pack(side="right")
+            label = tk.Label(self.banner, text=text, font=s.fonts["bold"], fg=c["text"], bg=c["wait_bg"],
+                             anchor="w", justify="left")
+            label.pack(side="left", fill="x", expand=True, padx=s.px(16), pady=s.px(8))
+            label.bind("<Configure>", lambda e: label.configure(wraplength=max(e.width - 4, 100)))
             self.banner.pack(fill="x", before=self.body)
         else:
             self.banner.pack_forget()
@@ -1741,7 +1759,8 @@ class App(tk.Tk):
         self.update_window = window
         tk.Label(body, text=f"StreamDownloader {release.version} 可以更新", font=s.fonts["big"], fg=c["text"],
                  bg=body["bg"]).pack(anchor="w")
-        tk.Label(body, text=f"目前版本 {__version__}・來源：GitHub Releases", font=s.fonts["small"], fg=c["dim"],
+        tk.Label(body, text=(f"發布日期 {release.published or '未知'}\n"
+                             f"目前版本 {__version__}（{__release_date__}）・來源：GitHub Releases"), justify="left", font=s.fonts["small"], fg=c["dim"],
                  bg=body["bg"]).pack(anchor="w", pady=(0, s.px(8)))
         notes = tk.Text(body, height=10, width=60, wrap="word", font=s.fonts["small"], bg=c["input"], fg=c["text"],
                         relief="flat", padx=s.px(10), pady=s.px(8), highlightthickness=1,
@@ -1813,7 +1832,7 @@ class App(tk.Tk):
         _open_path(self.log_dir())
 
     def _open_output(self) -> None:
-        _open_path(Path(self.vars["output"].get() or "downloads"))
+        _open_path(Path(self.vars["output"].get() or config.default_output()))
 
     def _on_close(self) -> None:
         if self.confirming_close:
@@ -1879,6 +1898,10 @@ def _prepare_windowed_process() -> None:
         original_init(self, *args, **kwargs)
 
     subprocess.Popen.__init__ = init
+
+
+def _release_name(release: "update.Release") -> str:
+    return release.version + (f"（{release.published} 發布）" if release.published else "")
 
 
 def main() -> None:

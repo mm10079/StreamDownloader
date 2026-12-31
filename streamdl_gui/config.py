@@ -11,6 +11,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Any, Optional
+from uuid import uuid4
 
 from streamdl.utils.paths import app_data_dir, documents_dir  # noqa: F401（documents_dir 供外部使用）
 
@@ -19,7 +20,8 @@ from .tasks import DEFAULT_LIMIT, MAX_LIMIT
 from .theme import DEFAULT_THEME, THEMES
 
 CONFIG_NAME = "config.json"
-CONFIG_VERSION = 1
+CONFIG_VERSION = 2      # 2：預設輸出資料夾改為程式所在位置的 downloads
+START_DIR = Path.cwd()      # 從原始碼執行時的預設位置；啟動時記下（系統的選檔視窗可能改變工作目錄）
 
 # 不寫入設定檔的選項：密碼（安全）、網址（每次不同）
 NEVER_SAVE = {"password", "url", "accounts"}
@@ -56,15 +58,48 @@ def config_path() -> Path:
     return app_dir() / CONFIG_NAME
 
 
+def program_output() -> Path:
+    """打包版：exe 旁的 downloads；從原始碼執行：啟動時工作目錄的 downloads"""
+    base = Path(sys.executable).parent if getattr(sys, "frozen", False) else START_DIR
+    return base / "downloads"
+
+
+def legacy_output() -> Path:
+    """0.6.0 的預設位置；程式所在位置不能寫入時仍使用它"""
+    return app_dir() / "downloads"
+
+
+def writable(folder: Path) -> bool:
+    """能否在 folder（尚未建立時為上層）寫入。不用 tempfile：Windows 權限不足時它會重試很久"""
+    target = folder if folder.is_dir() else folder.parent
+    probe = target / f".write-test-{uuid4().hex}"
+    try:
+        probe.open("xb").close()
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def default_output() -> Path:
+    preferred = program_output()
+    return preferred if writable(preferred) else legacy_output()
+
+
+def same_path(a, b) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
 def default_settings() -> dict[str, Any]:
     return {
         "version": CONFIG_VERSION,
-        "options": {"output": str(app_dir() / "downloads")},
+        "options": {"output": str(default_output())},
         "window": {},
         "ui": default_ui(),
         "credentials": {},
         "accounts": {},
         "unlocked": [],
+        "output_notice": "",     # 已提示過「無法寫入」的資料夾
     }
 
 
@@ -86,7 +121,14 @@ def load(path: Optional[Path] = None) -> dict[str, Any]:
         return settings
     options = data.get("options")
     if isinstance(options, dict):
-        settings["options"].update({k: v for k, v in options.items() if k not in NEVER_SAVE})
+        options = {k: v for k, v in options.items() if k not in NEVER_SAVE}
+        output = options.get("output")
+        old = data.get("version", 1) == 1      # 舊版一律把預設值寫進設定檔：等於舊預設就改用新預設
+        if not isinstance(output, str) or not output.strip() or (old and same_path(output, legacy_output())):
+            options.pop("output", None)
+        settings["options"].update(options)
+    if isinstance(data.get("output_notice"), str):
+        settings["output_notice"] = data["output_notice"]
     window = data.get("window")
     if isinstance(window, dict):
         settings["window"] = window
@@ -124,6 +166,11 @@ def save(settings: dict[str, Any], path: Optional[Path] = None) -> Path:
         "window": settings.get("window", {}),
         "ui": _clean_ui(settings.get("ui")),
     }
+    output = data["options"].get("output")
+    if not output or same_path(output, default_output()):
+        data["options"].pop("output", None)     # 預設值不寫入：移動 exe 後預設跟著走
+    if settings.get("output_notice"):
+        data["output_notice"] = settings["output_notice"]
     credentials = _clean_credentials(settings.get("credentials"))
     if credentials:
         data["credentials"] = credentials

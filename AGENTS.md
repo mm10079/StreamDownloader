@@ -77,7 +77,7 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 - **TwitCasting**：`streamserver.php` 回傳 `tc-hls`（high / medium / low 不一定齊全；未開播時可能仍帶上一場的網址，要先看 `movie.live`）。同層的 `hls/master.m3u8` 列出更高畫質，優先使用並以解析度排序（`extras["rank_by_resolution"]`，位元率不代表高低）。開播 / 重新連線的前幾段是 `init.-1.mp4` 佔位畫面，略過（`extras["skip_init"]`），否則合併後影像只剩佔位的幾秒。存檔、限定 / 付費直播、API 沒有可用的 HLS 時改走瀏覽器捕捉，並記在 `ExtractContext.declined` 避免監控又交回本適配器（無限循環）。登入為可選（有帳密才開瀏覽器，頁面有 reCAPTCHA，不繞過）。
 - **瀏覽器捕捉**：performance log 看不到跨網站 iframe 與 Web Worker 的請求，因此另以 CDP 自動附加所有目標監聽（`driver/browser/cdp_watch.py`）。
 - **當作套件使用時保持安靜**：import 不註冊 Rich；輸出走 contextvar `CURRENT_PUSHER` → CLI 的 RichPusher → logging（logger `streamdl`，掛 NullHandler）。API 預設不互動（`log.INTERACTIVE`）。前端可傳 `ask_handler`（`log.ASK_HANDLER`，收到 `log.AskRequest`），`log.ask` / `log.confirm` 改由它回答，GUI 以對話框實作。
-- **GUI 代碼解鎖**：回溯（`backfill`）與外掛資料夾（`plugins`）預設隱藏，進階設定「解鎖功能…」輸入代碼後才顯示；未解鎖時送出的值一律為預設（關 / 空白）。目的只是避免一般使用者隨手啟用，不是安全機制（CLI 參數仍可用、設定檔可改）。**代碼明文不可寫進 repo**（公開）：程式只存雜湊，測試以 monkeypatch 的測試代碼進行；新增代碼用 `unlock.code_hash()` 算出雜湊加入 `_CODES`。
+- **GUI 代碼解鎖**：回溯（`backfill`）與外掛資料夾（`plugins`）預設隱藏，進階設定「解鎖測試功能…」輸入代碼後才顯示；未解鎖時送出的值一律為預設（關 / 空白）。目的只是避免一般使用者隨手啟用，不是安全機制（CLI 參數仍可用、設定檔可改）。**代碼明文不可寫進 repo**（公開）：程式只存雜湊，測試以 monkeypatch 的測試代碼進行；新增代碼用 `unlock.code_hash()` 算出雜湊加入 `_CODES`。
 - **GUI**：設定檔不寫入明文密碼與網址（`config.NEVER_SAVE`）；使用者勾選「記住密碼」時只存 Windows DPAPI 加密結果（`credentials.password_dpapi`，`streamdl_gui/secret.py`，綁定目前的 Windows 使用者；無法解密時捨棄並提示重新輸入；非 Windows 不提供）；無主控台時（pythonw、視窗版 exe）`_prepare_windowed_process` 讓所有子程序預設 `CREATE_NO_WINDOW`（否則 ffmpeg、chromedriver 會跳出黑色視窗），並把為 None 的 stdout / stderr 導向 devnull。
 - **GUI 多任務**：每個任務一個執行緒與事件迴圈。行程內共用的東西要能並行：提取器清單載入（鎖）、瀏覽器啟動（鎖；固定設定檔被前一個任務占用時改用副本）、輸出路徑（`core/claims.py`：另一個下載正在寫同名輸出時該串流失敗）。新增模組層級的可變狀態時要考慮這點。
 - **ZIP 外掛**：匯入與管理時不可執行外掛程式碼；安裝的內容必須是使用者確認時檢查過的那一份（整包讀進記憶體）。載入清單在啟動時決定（`App.plugin_loaded`），之後的變更重開生效；安裝的外掛資料夾不寫進「外掛資料夾」設定。需解鎖 `plugins`。
@@ -120,6 +120,6 @@ python -m PyInstaller StreamDownloaderGUI.spec --noconfirm  # → dist/StreamDow
 python -m pip wheel . --no-deps -w dist                   # → dist/streamdl-<版本>-py3-none-any.whl
 ```
 
-流程：改 `streamdl/__init__.py` 的 `__version__` → commit「Release vX.Y.Z」→ push → 打包 → 驗證 exe → `git tag -a vX.Y.Z` → push tag → `gh release create vX.Y.Z dist/StreamDownloader.exe dist/StreamDownloaderGUI.exe dist/streamdl-X.Y.Z-py3-none-any.whl --notes-file 說明.md`。CLI 版與 GUI 版 exe 每次都一起發布（兩者各自獨立、各自內嵌 ffmpeg）。
+流程：改 `streamdl/__init__.py` 的 `__version__` 與 `__release_date__`（發布當天）→ commit「Release vX.Y.Z」→ push → 打包 → 驗證 exe → `git tag -a vX.Y.Z` → push tag → `gh release create vX.Y.Z dist/StreamDownloader.exe dist/StreamDownloaderGUI.exe dist/streamdl-X.Y.Z-py3-none-any.whl --notes-file 說明.md`。CLI 版與 GUI 版 exe 每次都一起發布（兩者各自獨立、各自內嵌 ffmpeg）。
 
 開發習慣：較大的功能開 `feature/*` 分支 → PR → merge；小修正與版本號可直接在 main。
