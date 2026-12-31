@@ -4,8 +4,8 @@
 
 ## 目前狀態（2026-12-31）
 
-- 測試：**466 passed**（2026-12-31，Python 3.12，Windows 10）
-- v0.7.0 準備中（分支 `feature/v0.7.0`）：版本號與 `__release_date__`、GUI 預設輸出改為程式位置的 `downloads`、「解鎖測試功能」改名、顯示版本日期；發布說明草稿 `docs/release-notes/v0.7.0.md`。尚未打包、打 tag、發布；exe 的預設輸出位置與 `Program Files` 退回尚未以打包版實測
+- 測試：**467 passed**（2026-12-31，Python 3.12，Windows 10）
+- v0.7.0 尚未發布（未打 tag、未建 release）：打包實測中 GUI / CLI exe 通過，wheel 匯入失敗（兩個資料夾缺 `__init__.py`，已發布的 0.6.0 wheel 也無法匯入）。修正在分支 `fix/wheel-driver-browser`，待審查；合併後需重新打包 wheel 再發布。`Program Files` 退回以唯讀權限的資料夾實測，未放進真正的 `Program Files`
 - #6–#9、#11（支援頁調整）、#12（TwitCasting）都已合併到 `main`
 - 未發布的變更：
   - TwitCasting 適配器（AIT-51）：免費公開直播；其他類型改走瀏覽器捕捉。已實錄 1080p 與 704x396 直播約 1 分鐘並完整解碼通過。未實測：帳號登入、限定 / 付費直播、實際開瀏覽器的退回流程、GUI 下載
