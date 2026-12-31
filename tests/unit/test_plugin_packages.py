@@ -265,7 +265,7 @@ def test_import_asks_first_and_needs_restart(app, tmp_path, monkeypatch):
     window = restart(app)
     try:
         window.show_page("支援")
-        assert ("示範網站", "不需登入・外掛") in window.support_cards
+        assert ("示範網站", "不需登入", ["外掛"]) in [card[:3] for card in window.support_cards]
         window._render_plugins()
         assert window.plugin_rows["demo"]["status"] == "已啟用" and window.plugin_pending is None
         assert window.form_options()["plugins"] == ""       # 安裝的外掛不寫進「外掛資料夾」設定
