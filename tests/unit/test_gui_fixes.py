@@ -24,8 +24,7 @@ def forbid_blocking_boxes(monkeypatch):
     def blocked(*args, **kwargs):
         raise AssertionError("在輪詢中開啟阻塞的訊息框，佇列會停住")
 
-    for name in ("showwarning", "showerror", "showinfo"):
-        monkeypatch.setattr(app_mod.messagebox, name, blocked)
+    monkeypatch.setattr(app_mod.App, "_message", blocked)
 
 
 def texts(widget):
@@ -67,7 +66,6 @@ def test_failed_apply_of_update_does_not_stall_the_queue(app, tmp_path, monkeypa
 
 @pytest.mark.parametrize("answer", [False, True])
 def test_update_is_not_applied_while_close_is_being_confirmed(app, tmp_path, monkeypatch, answer):
-    from streamdl_gui import app as app_mod
     applied, closed = [], []
     monkeypatch.setattr(update, "apply", lambda *a, **k: applied.append(a))
     monkeypatch.setattr(update, "running_exe", lambda: tmp_path / "x.exe")
@@ -82,7 +80,7 @@ def test_update_is_not_applied_while_close_is_being_confirmed(app, tmp_path, mon
         assert not applied and not closed
         return answer
 
-    monkeypatch.setattr(app_mod.messagebox, "askyesno", confirm)
+    monkeypatch.setattr(app, "_message", confirm)
     app._on_close()
     if answer:      # 確定結束：直接關閉，不套用更新
         assert closed == [True] and not applied

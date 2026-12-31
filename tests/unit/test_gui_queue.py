@@ -241,6 +241,7 @@ def app(tmp_path, monkeypatch):
     window.queue.start_runner = FakeRunner
     window.vars["output"].set(str(tmp_path / "out"))
     yield window
+    monkeypatch.undo()          # 先還原測試換掉的方法，dispose 之後就無法還原
     from .test_gui import dispose
     dispose(window)
 
@@ -259,7 +260,7 @@ def test_close_asks_while_tasks_are_active(app, monkeypatch):
     from streamdl_gui import app as app_mod
     task = app.add_download("http://h/a.m3u8")
     asked = []
-    monkeypatch.setattr(app_mod.messagebox, "askyesno", lambda *a, **k: asked.append(a[1]) and False)
+    monkeypatch.setattr(app, "_message", lambda *a, **k: asked.append(a[1]) and False)
     app._on_close()
     assert asked and app.winfo_exists() and task.running and not task.runner.calls
 
