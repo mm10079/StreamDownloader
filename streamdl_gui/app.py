@@ -4,6 +4,7 @@
 （密碼預設不儲存；勾選「記住密碼」時以 Windows DPAPI 加密後儲存）。下載本身呼叫 streamdl.adownload，與 CLI 行為相同。
 畫面由 self.vars（表單）與 self.queue（任務）決定，切換配色時整個重建，任務不受影響。
 """
+import gc
 import os
 import queue
 import subprocess
@@ -13,7 +14,7 @@ import tkinter as tk
 import webbrowser
 from collections import deque
 from pathlib import Path
-from tkinter import filedialog, messagebox, simpledialog
+from tkinter import filedialog
 from typing import Any, Optional
 
 from streamdl import __version__
@@ -78,6 +79,11 @@ class App(tk.Tk):
         self.update_window: Optional[tk.Toplevel] = None
         self.notice_window: Optional[tk.Toplevel] = None
         self.confirming_close = False
+        self.modal_depth = 0            # 開啟中的對話框數（期間不套用更新）
+        self.menu: Optional[PopupMenu] = None
+        self.account_window: Optional[tk.Toplevel] = None
+        self.accounts: dict[str, dict] = {}     # {網站: {"account", "password", "remember"}}
+        self.legacy: Optional[dict] = None      # 舊版的單一帳號：由使用者指定網站後才使用
         self.release: Optional[update.Release] = None
         self.update_state = ""          # "" / checking / available / downloading / ready
         self.update_text = "尚未檢查"
@@ -289,17 +295,27 @@ class App(tk.Tk):
         widgets = [self._label(parent, label, row), entry(parent, s, variable, **kw)]
         widgets[1].grid(row=row, column=1, sticky="ew", ipady=s.px(3))
         if browse:
-            button = Button(parent, s, "瀏覽…", lambda: self._browse(variable, browse == "dir"))
+            button = Button(parent, s, "瀏覽…",
+                            lambda: self._browse(variable, browse == "dir", parent.winfo_toplevel()))
             button.grid(row=row, column=2, sticky="w", padx=(s.px(8), 0))
             widgets.append(button)
         return widgets
 
-    def _browse(self, variable: tk.Variable, directory: bool) -> None:
+    def _system_dialog(self, function, **kwargs) -> str:
+        """系統的選擇檔案 / 資料夾視窗；開著時不套用更新"""
+        self.modal_depth += 1
+        try:
+            return function(**kwargs)
+        finally:
+            self.modal_depth -= 1
+
+    def _browse(self, variable: tk.Variable, directory: bool, parent=None) -> None:
         current = variable.get()
         if directory:
-            chosen = filedialog.askdirectory(initialdir=current or None, parent=self)
+            chosen = self._system_dialog(filedialog.askdirectory, initialdir=current or None, parent=parent or self)
         else:
-            chosen = filedialog.askopenfilename(initialdir=str(Path(current).parent) if current else None, parent=self)
+            chosen = self._system_dialog(filedialog.askopenfilename,
+                                         initialdir=str(Path(current).parent) if current else None, parent=parent or self)
         if chosen:
             variable.set(str(Path(chosen)))
 
@@ -377,10 +393,10 @@ class App(tk.Tk):
         Button(f, s, "解鎖功能…", self._unlock).grid(row=3, column=0, sticky="w", pady=s.px(10))
 
     def _change_theme(self) -> None:
-        for window in (self.add_window, self.update_window):
+        for window in (self.add_window, self.update_window, self.account_window, self.menu):
             if window is not None and window.winfo_exists():
                 window.destroy()
-        self.add_window = self.update_window = None
+        self.add_window = self.update_window = self.account_window = self.menu = None
         self._build()
         self.save_settings()
 
@@ -405,22 +421,22 @@ class App(tk.Tk):
             widget.grid_remove() if self.is_locked("plugins") else widget.grid()
 
     def _unlock(self) -> None:
-        code = simpledialog.askstring("解鎖功能", "請輸入代碼：", parent=self)
+        code = self._ask_string("解鎖功能", "請輸入代碼：")
         if not code:
             return
         features = unlock.features_for(code)
         if not features:
-            messagebox.showerror("解鎖功能", "代碼不正確", parent=self)
+            self._message("解鎖功能", "代碼不正確")
             return
         new = [f for f in features if f not in self.unlocked]
         self.unlocked.update(features)
         self._apply_locks()
         self.save_settings()
         names = "、".join(unlock.FEATURES[f] for f in features)
-        messagebox.showinfo("解鎖功能", f"已解鎖：{names}" if new else f"已經解鎖過：{names}", parent=self)
+        self._message("解鎖功能", f"已解鎖：{names}" if new else f"已經解鎖過：{names}")
 
     def _add_plugin_dir(self) -> None:
-        chosen = filedialog.askdirectory(parent=self, title="選擇外掛資料夾")
+        chosen = self._system_dialog(filedialog.askdirectory, parent=self, title="選擇外掛資料夾")
         if not chosen:
             return
         dirs = [d for d in self.vars["plugins"].get().split(";") if d.strip()]
@@ -485,6 +501,12 @@ class App(tk.Tk):
         buttons.pack(fill="x", padx=s.px(18), pady=s.px(10))
         theme.apply_titlebar(window, self.theme_var.get() == "dark")
 
+        def collect(event) -> None:
+            # 對話框的變數與元件互相參照；在 GUI 執行緒回收，避免之後在下載執行緒被回收（tkinter 不允許）
+            if event.widget is window and self.winfo_exists():
+                self.after_idle(gc.collect)
+        window.bind("<Destroy>", collect, add="+")
+
         def place() -> None:
             if not window.winfo_exists():
                 return
@@ -497,12 +519,88 @@ class App(tk.Tk):
         window.after(10, place)
         return window, body, buttons
 
+    def _message(self, title: str, text: str, choices: Optional[list] = None, *, cancel=None, lines=(),
+                 parent=None):
+        """跟著配色的對話框，關閉前不返回（事件迴圈照常執行）。
+        choices：[(按鈕文字, 回傳值, 是否可按)]，第一個是主要按鈕；直接關閉視窗回傳 cancel。lines：可捲動的清單"""
+        s, c = self.style, self.style.c
+        previous = self.grab_current()
+        window, body, buttons = self._dialog(title)
+        if parent is not None:
+            window.transient(parent)
+        result = [cancel]
+
+        def finish(value) -> None:
+            result[0] = value
+            window.destroy()
+
+        tk.Label(body, text=text, font=s.fonts["body"], fg=c["text"], bg=body["bg"], justify="left",
+                 wraplength=s.px(460)).pack(anchor="w")
+        if lines:
+            holder = tk.Frame(body, bg=c["panel"])
+            holder.pack(fill="x", pady=(s.px(8), 0))
+            box = tk.Text(holder, height=max(4, min(len(lines) * 3, 10)), width=58, wrap="char", font=s.fonts["small"],
+                          bg=c["input"], fg=c["text"], relief="flat", padx=s.px(8), pady=s.px(6),
+                          highlightthickness=1, highlightbackground=c["line"])
+            box.insert("1.0", "\n".join(lines))
+            box.configure(state="disabled")
+            bar = Scrollbar(holder, s, box.yview)
+            box.configure(yscrollcommand=bar.set)
+            bar.pack(side="right", fill="y")
+            box.pack(side="left", fill="both", expand=True)
+        window.choices = {}
+        for index, (label, value, enabled) in enumerate(choices or [("確定", True, True)]):
+            button = Button(buttons, s, label, (lambda v=value: finish(v)) if enabled else (lambda: None),
+                            primary=index == 0 and enabled)
+            if not enabled:
+                button.configure(fg=c["dim"], cursor="")
+            button.pack(side="right", padx=(s.px(8), 0))
+            window.choices[label] = button
+        window.bind("<Escape>", lambda _e: finish(cancel))
+        window.protocol("WM_DELETE_WINDOW", lambda: finish(cancel))
+        window.focus_set()
+        self._wait_dialog(window, previous)
+        return result[0]
+
+    def _ask_string(self, title: str, prompt: str) -> Optional[str]:
+        """輸入一行文字（遮蔽顯示）；取消時回傳 None"""
+        s, c = self.style, self.style.c
+        previous = self.grab_current()
+        window, body, buttons = self._dialog(title)
+        value = tk.StringVar(window)
+        result: list[Optional[str]] = [None]
+
+        def finish(ok: bool) -> None:
+            result[0] = value.get() if ok else None
+            window.destroy()
+
+        tk.Label(body, text=prompt, font=s.fonts["body"], fg=c["text"], bg=body["bg"]).pack(anchor="w")
+        box = entry(body, s, value, width=36, show="●")
+        box.pack(fill="x", pady=s.px(8), ipady=s.px(3))
+        Button(buttons, s, "確定", lambda: finish(True), primary=True).pack(side="right")
+        Button(buttons, s, "取消", lambda: finish(False)).pack(side="right", padx=s.px(8))
+        window.bind("<Return>", lambda _e: finish(True))
+        window.bind("<Escape>", lambda _e: finish(False))
+        box.focus_set()
+        self._wait_dialog(window, previous)
+        return result[0]
+
+    def _wait_dialog(self, window: tk.Toplevel, previous) -> None:
+        self.modal_depth += 1
+        try:
+            self.wait_window(window)
+        finally:
+            self.modal_depth -= 1
+        if previous is not None and previous.winfo_exists() and previous is not self:
+            previous.grab_set()
+
     # ---------------- 新增下載 ----------------
     def _on_paste(self, event=None) -> Optional[str]:
         focus = self.focus_get()
         if isinstance(focus, tk.Entry) or (isinstance(focus, tk.Text) and str(focus["state"]) == "normal"):
             return None      # 輸入框中維持一般貼上
-        if any(w is not None and w.winfo_exists() for w in (self.add_window, self.ask_window, self.update_window)):
+        if self.modal_depth or any(w is not None and w.winfo_exists() for w in (
+                self.add_window, self.ask_window, self.update_window, self.account_window)):
             return None
         try:
             url = tasks.url_from_text(self.clipboard_get())
@@ -565,13 +663,13 @@ class App(tk.Tk):
             if "quality" in overrides:
                 overrides["quality"] = int(overrides["quality"])
         except Exception as e:
-            messagebox.showerror("設定有誤", _validation_message(e), parent=parent or self)
+            self._message("設定有誤", _validation_message(e), parent=parent)
             return None
         self.save_settings()
         try:
             task = self.queue.add(url, overrides)
         except tasks.DuplicateTask as e:
-            messagebox.showinfo("新增下載", str(e), parent=parent or self)
+            self._message("新增下載", str(e), parent=parent)
             return None
         if task.overrides["title"] != overrides["title"]:
             self._append_log(f"「{overrides['title']}」已被其他下載使用，改用「{task.overrides['title']}」",
@@ -924,7 +1022,7 @@ class App(tk.Tk):
         Button(buttons, s, "稍後", window.destroy).pack(side="right", padx=s.px(8))
         Button(buttons, s, "略過此版本", skip).pack(side="left")
 
-    def _notice(self, title: str, message: str) -> None:
+    def _notice(self, title: str, message: str, link: bool = True) -> None:
         """不阻塞的提示：在輪詢中開啟原生訊息框會讓進度與排隊停住"""
         if self.notice_window is not None and self.notice_window.winfo_exists():
             self.notice_window.destroy()
@@ -934,13 +1032,15 @@ class App(tk.Tk):
         tk.Label(body, text=message, font=s.fonts["body"], fg=c["text"], bg=body["bg"], justify="left",
                  wraplength=s.px(460)).pack(anchor="w")
         Button(buttons, s, "確定", window.destroy, primary=True).pack(side="right")
-        Button(buttons, s, "開啟下載頁面", lambda: webbrowser.open(update.PAGE_URL)).pack(side="right", padx=s.px(8))
+        if link:
+            Button(buttons, s, "開啟下載頁面", lambda: webbrowser.open(update.PAGE_URL)).pack(side="right",
+                                                                                      padx=s.px(8))
         window.bind("<Escape>", lambda _e: window.destroy())
 
     def _apply_update_when_idle(self) -> None:
-        if self.update_state != "ready" or self.confirming_close or self.queue.busy():
+        if self.update_state != "ready" or self.confirming_close or self.modal_depth or self.queue.busy():
             return
-        if any(w is not None and w.winfo_exists() for w in (self.add_window, self.ask_window)):
+        if any(w is not None and w.winfo_exists() for w in (self.add_window, self.ask_window, self.account_window)):
             return
         exe = update.running_exe()
         self.save_settings()
@@ -964,12 +1064,19 @@ class App(tk.Tk):
         _open_path(Path(self.vars["output"].get() or "downloads"))
 
     def _on_close(self) -> None:
+        if self.confirming_close:
+            return
+        if any(t.busy_files for t in self.queue.tasks):
+            self._notice("StreamDownloader", "正在移動或刪除檔案，完成後再關閉", link=False)
+            return
         if self.queue.busy():
+            text = "還有任務進行中或排隊中，確定要結束嗎？\n已下載的片段會保留，之後可續傳。"
+            if any(t.pending_move or t.pending_delete for t in self.queue.tasks):
+                text += "\n等待中的移動 / 刪除不會執行。"
             self.confirming_close = True        # 確認期間任務可能剛好全部結束：不可套用更新並重啟
             try:
-                confirmed = messagebox.askyesno("StreamDownloader",
-                                                "還有任務進行中或排隊中，確定要結束嗎？\n已下載的片段會保留，之後可續傳。",
-                                                parent=self)
+                confirmed = self._message("StreamDownloader", text,
+                                          [("結束", True, True), ("取消", False, True)], cancel=False)
             finally:
                 self.confirming_close = False
             if not confirmed:
