@@ -1050,6 +1050,19 @@ class App(tk.Tk):
                 if code:
                     self._append_log(f"播放器結束（代碼 {code}）", "warning", task_id)
                 self.stop_preview(task_id)
+            elif not session.lost and session.files_removed():
+                session.lost = True
+                self._preview_lost(task_id)
+
+    def _preview_lost(self, task_id: int) -> None:
+        """不關閉播放器（已緩衝的部分還能看），只說明原因與替代方式"""
+        task = self.queue.get(task_id)
+        merged = task is not None and any(s.merged for s in self._preview_sources(task)[0])
+        text = "預覽用的片段已被刪除，之後的播放可能中斷。\n原因：片段資料夾已不存在（「保留備份」關閉時，下載完成後會刪除）。"
+        if merged:
+            text += "\n\n要看完整內容，請在任務上按右鍵再選一次「預覽播放」，會改播合併檔。"
+        self._append_log(" ".join(text.split()), "warning", task_id)
+        self._notice("預覽播放", text, link=False)
 
     def destroy(self) -> None:
         for task_id in list(getattr(self, "previews", {})):

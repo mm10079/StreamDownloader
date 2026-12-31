@@ -235,32 +235,37 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         path = content.path(parts[1])
         if path is None:
             return self._status(404)
+        path = long_path(path)
         try:
-            with open(long_path(path), "rb") as f:
-                size = os.fstat(f.fileno()).st_size
-                start, end, status = 0, size - 1, 200
-                wanted = _RANGE.fullmatch(self.headers.get("Range") or "")
-                if wanted and any(wanted.groups()):
-                    first, last = wanted.groups()
-                    if first:
-                        start, end = int(first), min(int(last), size - 1) if last else size - 1
-                    else:
-                        start = max(size - int(last), 0)
-                    if start > end:
-                        return self._status(416)
-                    status = 206
-                extra = {"Content-Range": f"bytes {start}-{end}/{size}"} if status == 206 else {}
-                self._head(status, end - start + 1, "application/octet-stream", extra)
-                left = end - start + 1
-                f.seek(start)
-                while body and left > 0:
-                    data = f.read(min(CHUNK, left))
-                    if not data:
-                        break
-                    self.wfile.write(data)
-                    left -= len(data)
-        except FileNotFoundError:
-            self._status(404)
+            size = os.stat(path).st_size
+        except OSError:
+            return self._status(404)
+        start, end, status = 0, size - 1, 200
+        wanted = _RANGE.fullmatch(self.headers.get("Range") or "")
+        if wanted and any(wanted.groups()):
+            first, last = wanted.groups()
+            if first:
+                start, end = int(first), min(int(last), size - 1) if last else size - 1
+            else:
+                start = max(size - int(last), 0)
+            if start > end:
+                return self._status(416)
+            status = 206
+        extra = {"Content-Range": f"bytes {start}-{end}/{size}"} if status == 206 else {}
+        self._head(status, end - start + 1, "application/octet-stream", extra)
+        while body and start <= end:
+            # 每一塊都重新開啟、讀完即關：播放器暫停讀取時寫入會卡住，那段時間不可以佔著檔案
+            try:
+                with open(path, "rb") as f:
+                    f.seek(start)
+                    data = f.read(min(CHUNK, end - start + 1))
+            except OSError:
+                data = b""
+            if not data:            # 傳到一半檔案被刪除
+                self.close_connection = True
+                return
+            self.wfile.write(data)
+            start += len(data)
 
     def _head(self, status: int, length: int, kind: str, extra: Optional[dict] = None) -> None:
         self.send_response(status)
@@ -284,6 +289,8 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 class Session:
     """一個播放器視窗和它專用的本機服務"""
 
+    lost = False        # 已通知過：播放中的片段被刪除
+
     def __init__(self, source: Source, finished: Callable[[], bool]):
         self.source = source
         self.content = Content(source, finished)
@@ -293,6 +300,11 @@ class Session:
         self.server.content = self.content
         self._thread = threading.Thread(target=self.server.serve_forever, args=(0.1,), daemon=True)
         self._thread.start()
+
+    def files_removed(self) -> bool:
+        """片段預覽用的資料夾已經不在（下載完成後依設定刪除備份，或被手動刪除）"""
+        return not self.source.merged and not all(
+            path_exists(t.folder) for t in list(self.source.stream.tracks.values()))
 
     @property
     def url(self) -> str:

@@ -1,15 +1,18 @@
 """預覽播放：播放清單、本機服務、播放器尋找，以及和下載、移動、刪除、更新的配合"""
 import asyncio
 import json
+import shutil
 import socket
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 import pytest
 
+from streamdl.postprocess.cleanup import remove_backup
 from streamdl_gui import files, preview, tasks
 
 from .test_gui_queue import app, result  # noqa: F401（app 為 fixture）
@@ -313,3 +316,69 @@ def test_downloader_reports_segments_and_output(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_stalled_player_does_not_block_removing_backup(tmp_path):
+    """播放器緩衝滿而暫停讀取時，本機服務不可佔著片段檔（--no-keep-backup 要能整個刪除備份）"""
+    backup = tmp_path / "backup" / "media"
+    fragments = backup / "fragments"
+    fragments.mkdir(parents=True)
+    items = []
+    for i in range(5):
+        (fragments / f"{i}.ts").write_bytes(b"\x47" * (4 << 20))
+        items.append({"key": str(i), "status": "done", "file": f"{i}.ts", "init": "", "duration": 2.0,
+                      "discontinuity": False, "method": "", "key_file": "", "iv": ""})
+    streams = {}
+    preview.record(streams, {"state": "segments", "title": "media", "track": "main", "folder": str(fragments),
+                             "target": 2, "items": items})
+    session = preview.Session(preview.Source(streams["media"], False), lambda: True)
+    stalled = []
+    try:
+        session.content.playlist("index.m3u8")
+        port, token = session.server.server_address[1], session.server.token
+        for name in ("v000000.ts", "v000001.ts"):
+            sock = socket.socket()
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            sock.connect(("127.0.0.1", port))
+            sock.sendall(f"GET /{token}/{name} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+            stalled.append(sock)
+        time.sleep(0.5)      # 服務端的送出緩衝已滿、停在寫入
+        remove_backup(backup, False)
+        assert not backup.exists()
+    finally:
+        for sock in stalled:
+            sock.close()
+        session.close()
+
+
+def test_removed_backup_is_explained_once(app, tmp_path, monkeypatch, fake_player):
+    task, folder = with_segments(app, tmp_path)
+    notices = []
+    monkeypatch.setattr(app, "_notice", lambda title, text, link=True: notices.append(text))
+    app.preview_task(task)
+    merged = tmp_path / "live.mp4"
+    merged.write_bytes(b"v")
+    task.events.put(("event", {"type": "state", "state": "output", "title": "live", "path": str(merged)}))
+    shutil.rmtree(folder)
+    assert pump(app, lambda: bool(notices))
+    app._check_previews()
+    assert len(notices) == 1 and "保留備份" in notices[0] and "合併檔" in notices[0]
+    assert task.id in app.previews      # 不替使用者關閉播放器
+
+
+def test_backup_removal_retries_a_file_in_use(tmp_path, monkeypatch):
+    from streamdl.core import pipeline
+    calls = []
+
+    def busy_once(backup, keep):
+        calls.append(backup)
+        if len(calls) == 1:
+            raise PermissionError("使用中")
+        return False
+
+    monkeypatch.setattr(pipeline, "remove_backup", busy_once)
+    outcome = type("Outcome", (), {"output": tmp_path / "a.mp4", "backup": tmp_path})()
+    fake = type("Fake", (), {"options": type("Opts", (), {"decrypt": False})()})()
+    stream = type("Spec", (), {"title": "a"})()
+    asyncio.run(pipeline.Pipeline._remove_backup(fake, stream, tmp_path, outcome))
+    assert len(calls) == 2 and outcome.backup is None

@@ -57,6 +57,9 @@ def _same_source(backup: Path, url: str) -> bool:
     return bool(sources) and all(identity(s) == identity(url) for s in sources)
 
 
+BACKUP_RETRIES = 5
+
+
 class Pipeline:
     def __init__(self, options: Options, stop: Optional[asyncio.Event] = None):
         self.options = options
@@ -270,11 +273,15 @@ class Pipeline:
         if outcome.output is None and not keep_decrypted:
             await log.warning(f"[{stream.title}] 沒有合併後的檔案，保留備份：{backup}")
             return
-        try:
-            kept = await asyncio.to_thread(remove_backup, backup, keep_decrypted)
-        except OSError as e:
-            await log.warning(f"[{stream.title}] 刪除備份失敗（{e}），請手動刪除：{backup}")
-            return
+        for attempt in range(BACKUP_RETRIES):
+            try:
+                kept = await asyncio.to_thread(remove_backup, backup, keep_decrypted)
+                break
+            except OSError as e:        # 其他程式（預覽、防毒軟體）正在讀取某個檔案
+                if attempt == BACKUP_RETRIES - 1:
+                    await log.warning(f"[{stream.title}] 刪除備份失敗（{e}），請手動刪除：{backup}")
+                    return
+                await asyncio.sleep(0.3)
         outcome.backup = backup if kept else None
         await log.info(f"[{stream.title}] 已刪除備份" + ("，保留解密後的檔案" if kept else ""))
 
