@@ -23,7 +23,7 @@ from streamdl.utils import runlog
 from streamdl.utils.log import AskRequest
 from streamdl.utils.paths import default_log_dir, long_path, path_isdir
 
-from . import config, files, plugins, secret, sites, tasks, theme, unlock, update
+from . import config, files, plugins, preview, secret, sites, tasks, theme, unlock, update
 from .runner import DownloadRunner
 from .widgets import (Button, Check, Link, PopupMenu, QueueList, Row, Scrollbar, Segmented, Style, Stepper, TabBar,
                       entry)
@@ -97,6 +97,7 @@ class App(tk.Tk):
         self.modal_depth = 0            # 開啟中的對話框數（期間不套用更新）
         self.menu: Optional[PopupMenu] = None
         self.account_window: Optional[tk.Toplevel] = None
+        self.previews: dict[int, preview.Session] = {}      # {任務 id: 播放器與本機服務}
         self.accounts: dict[str, dict] = {}     # {網站: {"account", "password", "remember"}}
         self.legacy: Optional[dict] = None      # 舊版的單一帳號：由使用者指定網站後才使用
         self.release: Optional[update.Release] = None
@@ -146,6 +147,7 @@ class App(tk.Tk):
                 var.set(_option_default(name))
         ui = self.settings["ui"]
         self.theme_var = tk.StringVar(self, value=ui["theme"])
+        self.player_var = tk.StringVar(self, value=ui["player"])
         self.max_tasks_var = tk.StringVar(self, value=str(ui["max_tasks"]))
         self.auto_update_var = tk.BooleanVar(self, value=ui["check_updates"])
         self.max_tasks_var.trace_add("write", lambda *_: self._apply_limit())
@@ -414,6 +416,9 @@ class App(tk.Tk):
         self._spin_row(f, 5, "同時進行任務", self.max_tasks_var, 1, tasks.MAX_LIMIT, "超過的任務排隊")
         self._spin_row(f, 6, "併發下載數", self.vars["concurrency"], 1, MAX_CONCURRENCY, "每個任務同時下載的片段數")
         self._segment_row(f, 7, "配色", self.theme_var, list(theme.THEME_NAMES.items()), command=self._change_theme)
+        self._field(f, 8, "播放器", self.player_var, browse="file")
+        self._note(f, "預覽播放用的 mpv.exe 或 vlc.exe；空白時自動尋找（mpv 優先）").grid(row=9, column=1,
+                                                                             columnspan=2, sticky="w")
 
     def _tab_content(self, f) -> None:
         for i, (name, label, tip) in enumerate(CHECKS):
@@ -650,7 +655,7 @@ class App(tk.Tk):
         options.pop("per_host")
         self.settings["window"] = {**self.settings["window"], "geometry": self.geometry()}
         self.settings["ui"] = {**self.settings["ui"], "theme": self.theme_var.get(), "max_tasks": self.queue.limit,
-                               "check_updates": self.auto_update_var.get()}
+                               "check_updates": self.auto_update_var.get(), "player": self.player_var.get().strip()}
         self.settings["unlocked"] = sorted(self.unlocked)
 
         def encrypted(value: dict) -> dict:
@@ -989,6 +994,85 @@ class App(tk.Tk):
                 task.linger_future.set_result("")
         self._refresh_queue()
 
+    # ---------------- 預覽播放 ----------------
+    def _preview_sources(self, task: tasks.Task) -> tuple[list[preview.Source], str]:
+        if task.locked:
+            return [], "正在移動或刪除"
+        return preview.sources(task.streams, task.writing)
+
+    def preview_task(self, task: tasks.Task) -> None:
+        found, reason = self._preview_sources(task)
+        if not found:
+            self._message("預覽播放", f"目前無法預覽：{reason}")
+            return
+        source = found[0]
+        if len(found) > 1:      # 多視角 / 多場次：選一個
+            source = self._message("預覽播放", "要播放哪一個？",
+                                   [*((s.label[:50], s, True) for s in found), ("取消", None, True)])
+        if source is None or task not in self.queue.tasks or task.locked:
+            return
+        try:
+            player, kind = preview.find_player(self.player_var.get())
+            self.stop_preview(task.id)
+            live = not source.merged and task.writing
+            session = preview.Session(source, lambda: not task.writing)
+            try:
+                session.play(player, kind, source.label, live)
+            except Exception:
+                session.close()
+                raise
+        except (preview.PreviewError, OSError) as e:
+            self._message("無法預覽", str(e))
+            return
+        self.previews[task.id] = session
+        self._append_log(f"已用 {'mpv' if kind == 'mpv' else 'VLC'} 開啟預覽"
+                         + ("（合併檔）" if source.merged else "（已下載的片段）"), "info", task.id)
+        if live and kind == "vlc":
+            self._notice("預覽播放", "VLC 播放下載中的任務時無法從頭看，會從接近最新的位置開始。\n安裝 mpv 可以從頭播放。",
+                         link=False)
+
+    def stop_preview(self, task_id: int, reason: str = "") -> None:
+        session = self.previews.pop(task_id, None)
+        if session is None:
+            return
+        if reason and session.alive:
+            self._append_log(f"已結束預覽（{reason}）", "warning", task_id)
+        try:
+            session.close()
+        except Exception as e:      # 預覽的問題不影響下載與其他操作
+            self._append_log(f"結束預覽時發生錯誤：{type(e).__name__}", "warning", task_id)
+
+    def _check_previews(self) -> None:
+        """播放器被關閉、或任務已從佇列移除時，停掉對應的服務"""
+        for task_id, session in list(self.previews.items()):
+            code = session.process.poll() if session.process else 0
+            if code is not None or self.queue.get(task_id) is None:
+                if code:
+                    self._append_log(f"播放器結束（代碼 {code}）", "warning", task_id)
+                self.stop_preview(task_id)
+            elif not session.lost and session.files_removed():
+                session.lost = True
+                self._preview_lost(task_id)
+
+    def _preview_lost(self, task_id: int) -> None:
+        """不關閉播放器（已緩衝的部分還能看），只說明原因與替代方式"""
+        task = self.queue.get(task_id)
+        merged = task is not None and any(s.merged for s in self._preview_sources(task)[0])
+        text = "預覽用的片段已被刪除，之後的播放可能中斷。\n原因：片段資料夾已不存在（「保留備份」關閉時，下載完成後會刪除）。"
+        if merged:
+            text += "\n\n要看完整內容，請在任務上按右鍵再選一次「預覽播放」，會改播合併檔。"
+        self._append_log(" ".join(text.split()), "warning", task_id)
+        self._notice("預覽播放", text, link=False)
+
+    def destroy(self) -> None:
+        for task_id in list(getattr(self, "previews", {})):
+            session = self.previews.pop(task_id)
+            try:
+                session.close()
+            except Exception:
+                pass
+        super().destroy()
+
     # ---------------- 右鍵選單：開啟資料夾 / 移動 / 刪除 ----------------
     def _base(self, task: tasks.Task) -> Path:
         return task.base or Path(os.path.abspath(task.overrides.get("output") or "downloads"))
@@ -1003,8 +1087,10 @@ class App(tk.Tk):
         if self.menu is not None and self.menu.winfo_exists():
             self.menu.destroy()
         self._select(task_id)
+        playable, reason = self._preview_sources(task)
         self.menu = PopupMenu(self, self.style, [
             ("開啟資料夾", path_isdir(self._folder(task)), lambda: _open_path(self._folder(task))),
+            ("預覽播放" if playable else f"預覽播放（{reason}）", bool(playable), lambda: self.preview_task(task)),
             ("移動路徑…", not task.locked, lambda: self.move_task(task)),
             ("刪除任務…", not task.locked, lambda: self.delete_task(task)),
         ], x, y)
@@ -1033,6 +1119,7 @@ class App(tk.Tk):
             lines=lines)
         if choice is None or task not in self.queue.tasks or task.locked:
             return
+        self.stop_preview(task.id)
         task.pending_delete, task.pending_move = choice == "files", None
         if task.running:
             task.stop_level, task.state = 2, tasks.STOPPING
@@ -1043,11 +1130,13 @@ class App(tk.Tk):
         self._refresh_queue()
 
     def _forget(self, task: tasks.Task) -> None:
+        self.stop_preview(task.id)
         self.queue.remove(task)
         if self.selected == task.id:
             self._select(None)
 
     def _finish_delete(self, task: tasks.Task) -> None:
+        self.stop_preview(task.id)      # 等播放器和本機服務放開檔案
         with_files, task.pending_delete = task.pending_delete, None
         if not with_files:
             self._forget(task)
@@ -1082,6 +1171,7 @@ class App(tk.Tk):
 
     def _do_move(self, task: tasks.Task, destination: Path) -> None:
         task.pending_move = None
+        self.stop_preview(task.id, "移動檔案")
         source = self._base(task)
         title = task.overrides.get("title", tasks.DEFAULT_TITLE).casefold()
         try:
@@ -1125,6 +1215,11 @@ class App(tk.Tk):
         if task.output_dir:
             folder = Path(os.path.abspath(task.output_dir))
             task.output_dir = destination if folder == source else moved(folder)
+        for stream in task.streams.values():
+            if stream.output:
+                stream.output = str(moved(stream.output))
+            for track in stream.tracks.values():
+                track.folder = str(moved(track.folder))
         task.base = destination
         task.overrides["output"] = str(destination)
         self._append_log(f"已移到 {destination}" if pairs else f"輸出資料夾改為 {destination}", "success", task.id)
@@ -1421,6 +1516,7 @@ class App(tk.Tk):
                     self._on_file_event(item)
                 else:
                     self._on_update_event(item)
+            self._check_previews()
             self._apply_update_when_idle()
         finally:
             if self.winfo_exists():
@@ -1551,7 +1647,7 @@ class App(tk.Tk):
         texts = {
             "available": f"有新版本 {self.release.version}　目前使用 {__version__}" if self.release else "",
             "downloading": f"下載更新中… {self.update_percent}%",
-            "ready": "更新已下載；所有任務結束後會重新啟動套用",
+            "ready": "更新已下載；所有任務結束、預覽關閉後會重新啟動套用",
         }
         text = texts.get(self.update_state, "")
         if text:
@@ -1630,6 +1726,8 @@ class App(tk.Tk):
 
     def _apply_update_when_idle(self) -> None:
         if self.update_state != "ready" or self.confirming_close or self.modal_depth or self.queue.busy():
+            return
+        if self.previews:       # 正在看預覽：播放器關閉後才套用（重新啟動會中斷播放）
             return
         if any(w is not None and w.winfo_exists() for w in (self.add_window, self.ask_window, self.account_window)):
             return

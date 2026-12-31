@@ -27,7 +27,7 @@ NEVER_SAVE = {"password", "url", "accounts"}
 
 def default_ui() -> dict[str, Any]:
     """介面本身的設定（不屬於下載選項）"""
-    return {"theme": DEFAULT_THEME, "max_tasks": DEFAULT_LIMIT, "check_updates": True, "skip_version": ""}
+    return {"theme": DEFAULT_THEME, "max_tasks": DEFAULT_LIMIT, "check_updates": True, "skip_version": "", "player": ""}
 
 
 def _clean_ui(value: Any) -> dict[str, Any]:
@@ -41,6 +41,8 @@ def _clean_ui(value: Any) -> dict[str, Any]:
         ui["max_tasks"] = value["max_tasks"]
     if isinstance(value.get("check_updates"), bool):
         ui["check_updates"] = value["check_updates"]
+    if isinstance(value.get("player"), str):
+        ui["player"] = value["player"]
     if isinstance(value.get("skip_version"), str):
         ui["skip_version"] = value["skip_version"]
     return ui
