@@ -17,8 +17,8 @@
 
 ```bash
 git clone https://github.com/mm10079/StreamDownloader
-pip install -e ".[browser,dev]"     # browser = undetected-chromedriver；dev = pytest、pyinstaller
-python -m pytest                     # 不需要網路、Chrome 或 ffmpeg
+pip install -e ".[browser,dev]"     # browser = undetected-chromedriver；dev = pytest、pytest-xdist、pyinstaller
+python -m pytest -n 4 --dist loadfile   # 不需要網路、Chrome 或 ffmpeg
 ```
 
 - 需要：Python 3.11+、ffmpeg（PATH 或 `--ffmpeg`）、Google Chrome（瀏覽器相關功能）。
@@ -103,7 +103,9 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 
 ## 測試與驗證
 
-- `python -m pytest`：單元與端對端測試（本機模擬伺服器、假瀏覽器、CENC 測試加密器 `tests/unit/cenc_fixture.py`）。目前通過數見 `STATUS.md`。
+- 完整測試：`python -m pytest -n 4 --dist loadfile`（約 1 分鐘；依序執行約 3 分鐘）。缺少 xdist 時先 `python -m pip install "pytest-xdist>=3.5"`。`--dist loadfile` 讓同一檔案的測試留在同一個程序。
+- 修改途中只跑相關的測試檔（例如 `python -m pytest tests/unit/test_gui.py`，不必加 `-n`）；提交前跑一次完整測試。exe 只在交付前打包驗證，除非正在處理打包本身的問題。
+- 測試內容：單元與端對端測試（本機模擬伺服器、假瀏覽器、CENC 測試加密器 `tests/unit/cenc_fixture.py`）。目前通過數見 `STATUS.md`。
 - 真實檔案驗證：以 ffmpeg 產生測試資料（`testsrc` + `sine`，`-f hls` 加 `-hls_key_info_file`、`-f dash -use_template 1 -use_timeline 1`），以 cenc_fixture 加密成 cenc / cbcs 版本，再用本機 HTTP 伺服器跑 CLI 或 exe，以 ffprobe 檢查時長、framemd5 比對。
 - 驗證 exe 時把 ffmpeg 從 PATH 移除（`PATH=C:\Windows\System32;C:\Windows`），確認使用的是內嵌版。
 

@@ -24,7 +24,7 @@ setup(
     extras_require={
         # ZAN-LIVE、SINGULAR LIVE、瀏覽器監控、--fetcher browser 需要
         "browser": ["undetected-chromedriver>=3.5"],
-        "dev": ["pytest>=8", "pyinstaller>=6"],
+        "dev": ["pytest>=8", "pytest-xdist>=3.5", "pyinstaller>=6"],
     },
     entry_points={
         "console_scripts": ["streamdl=streamdl.cli:main"],
