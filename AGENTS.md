@@ -9,7 +9,7 @@
 
 - HLS（m3u8）/ DASH（mpd）串流下載器：直播監控、斷點續傳、回溯較早片段、AES-128 / CENC 解密、ffmpeg 合併。
 - 網站適配器：ZAN-LIVE、SINGULAR LIVE、zaiko、Twitter（X）Space；沒有適配器時以「直接網址」或「瀏覽器監控」處理。
-- 形式：CLI（`streamdl` / `python -m streamdl`）、Windows exe（內嵌 ffmpeg）、Python 套件（`streamdl.download()`）、簡易 GUI（`streamdl-gui` / `python -m streamdl_gui`，獨立套件 `streamdl_gui/`）。
+- 形式：CLI（`streamdl` / `python -m streamdl`）、Windows exe（內嵌 ffmpeg）、Python 套件（`streamdl.download()`）、GUI（`streamdl-gui` / `python -m streamdl_gui`，獨立套件 `streamdl_gui/`）。
 - Repo：`github.com/mm10079/StreamDownloader`（公開；私人功能不可 commit 進來）。`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取。
 - 舊版專案（僅供參考，不再開發）：`M:\自製資料\開發中\專案進行中\m3u8下載器`。
 
@@ -44,7 +44,14 @@ utils/          console（Rich）、log（訊息 / 詢問）、reporters（loggi
 `streamdl_gui/`（獨立套件，只依賴 `streamdl` 的公開 API）：
 ```
 assets/icon.ico 程式圖示（兩個 exe 的檔案圖示、GUI 視窗圖示；setup.py 的 package_data 與 GUI spec 的 datas 帶入）
-app.py          tkinter 視窗：表單 ⇄ Options、進度 Treeview、訊息區、詢問對話框
+app.py          tkinter 主視窗：下載佇列頁、分頁設定、支援頁、右鍵選單動作、各種對話框
+files.py        任務檔案的移動與移到資源回收筒（只處理傳入的項目）
+sites.py        目前載入的適配器清單（支援頁、帳號清單）
+tasks.py        下載佇列：任務狀態、排程上限、同名輸出改名（不依賴畫面元件）
+widgets.py      自繪元件：整列填充清單、可截斷標籤卡、扁平按鈕 / 勾選 / 數字箭頭 / 捲軸 / 右鍵選單（不用原生 `Scrollbar` / `Spinbox`：Windows 上無法配色）
+layout.py       文字截斷與標籤寬度計算
+theme.py        深色 / 淺色配色（新增顏色時兩套都要加）、Windows 深色標題列
+update.py       從本專案 GitHub Releases 更新 GUI exe（大小與 SHA-256 驗證、改名替換、失敗還原）
 runner.py       背景執行緒自己的事件迴圈跑 adownload；事件與詢問經 queue 交給 GUI 執行緒
 config.py       設定檔「文件\StreamDownloader\config.json」（SHGetKnownFolderPath，跟著被移動的文件資料夾）
 secret.py       記住密碼的加密 / 解密（DPAPI，ctypes 呼叫 CryptProtectData）
@@ -69,6 +76,14 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 - **當作套件使用時保持安靜**：import 不註冊 Rich；輸出走 contextvar `CURRENT_PUSHER` → CLI 的 RichPusher → logging（logger `streamdl`，掛 NullHandler）。API 預設不互動（`log.INTERACTIVE`）。前端可傳 `ask_handler`（`log.ASK_HANDLER`，收到 `log.AskRequest`），`log.ask` / `log.confirm` 改由它回答，GUI 以對話框實作。
 - **GUI 代碼解鎖**：回溯（`backfill`）與外掛資料夾（`plugins`）預設隱藏，進階設定「解鎖功能…」輸入代碼後才顯示；未解鎖時送出的值一律為預設（關 / 空白）。目的只是避免一般使用者隨手啟用，不是安全機制（CLI 參數仍可用、設定檔可改）。**代碼明文不可寫進 repo**（公開）：程式只存雜湊，測試以 monkeypatch 的測試代碼進行；新增代碼用 `unlock.code_hash()` 算出雜湊加入 `_CODES`。
 - **GUI**：設定檔不寫入明文密碼與網址（`config.NEVER_SAVE`）；使用者勾選「記住密碼」時只存 Windows DPAPI 加密結果（`credentials.password_dpapi`，`streamdl_gui/secret.py`，綁定目前的 Windows 使用者；無法解密時捨棄並提示重新輸入；非 Windows 不提供）；無主控台時（pythonw、視窗版 exe）`_prepare_windowed_process` 讓所有子程序預設 `CREATE_NO_WINDOW`（否則 ffmpeg、chromedriver 會跳出黑色視窗），並把為 None 的 stdout / stderr 導向 devnull。
+- **GUI 多任務**：每個任務一個執行緒與事件迴圈。行程內共用的東西要能並行：提取器清單載入（鎖）、瀏覽器啟動（鎖；固定設定檔被前一個任務占用時改用副本）、輸出路徑（`core/claims.py`：另一個下載正在寫同名輸出時該串流失敗）。新增模組層級的可變狀態時要考慮這點。
+- **彈出視窗**：GUI 不用 `messagebox` / `simpledialog`（無法配色），用 `App._message` / `_ask_string`（阻塞呼叫端但事件迴圈照跑）；`_poll` 裡只能用 `_notice`。
+- **網站帳號範圍**：`Options.accounts` 非 None 時（GUI / API），`extractor._extractor.options_for` 只把該提取器的帳密交給網域相符的網址。新的需登入適配器要設 `need_auth`、`domains`、`display_name`、`url_types`。
+- **任務檔案**：pipeline 以 `state: files` 事件回報 `used`（續傳資料）與 `created`（開始前不存在的項目）。刪除只動 `created`；新增會寫檔的協定要一併回報。刪除 / 移動前必須先確認下載執行緒已結束（ffmpeg 子程序在中斷時會結束）。檔案的存在檢查與移動一律用 `utils.paths.path_exists` / `long_path`：長路徑支援預設關閉時，`Path.exists()` 會把超過 260 字元的檔案當成不存在（`tests/unit/test_long_path.py` 模擬）。
+- **畫質**：HLS / DASH 一律經 `protocol/quality.select_quality`（手動選擇記在 `backup/{標題}/quality.json`）。
+- **progress_hook 事件**：進度事件有 `stage`；另有 `type: state` 事件（`log.state()`，終端機與記錄檔忽略）。提取器在等待開播時要呼叫 `log.state("waiting")`。
+- **GUI 的 `_poll`**：事件迴圈裡不可開阻塞的訊息框（沒按掉前進度與排隊都停住），通知用 `_notice`；任何詢問視窗開著時不可自動套用更新重啟（`confirming_close`）。
+- **GUI 更新**：release 資產名稱必須是 `StreamDownloaderGUI.exe`、tag 為 `vX.Y.Z`，否則舊版找不到或無法驗證。
 - **`--no-media`**：各網站適配器只下載活動資訊與圖片，不檢查購票、不進入直播間（直播間內才有的資料略過），SINGULAR LIVE 不登入、ZAN-LIVE 不開瀏覽器、zaiko 只有電子票券必須登入；播放頁 / 直播間網址（zaiko 除外）會提示改用活動頁網址；結束後不保留瀏覽器。
 - **執行記錄檔**（`--log-file` 預設開，API 預設關）：`Pipeline.run` 開檔（`文件\StreamDownloader\logs\streamdl-*.log`，保留最近 20 份；`utils/paths.app_data_dir()` 與 GUI 設定檔共用），以 contextvar `runlog.CURRENT` 對應本次執行。`Message.push` 時一律寫入（所有等級，與畫面等級無關）；訊息在 `except` 區塊中送出時自動附上完整 traceback，警告 / 錯誤附上程式位置——所以既有的 `except Exception: await log.warning(...)` 不必逐一修改。開頭寫入環境資訊（版本、OS、ffmpeg、Chrome、提取器、遮蔽後的參數），`-v` 時也顯示在畫面。寫入前一律經 `redact.redact_text`：網址帳密、簽章類查詢參數、像簽章的長路徑段、Cookie / Authorization、32 碼 hex 金鑰、電子郵件。失敗或有錯誤時提示記錄檔位置；CLI 未預期的例外也提示。測試以 `tests/conftest.py` 把預設資料夾改到暫存資料夾。
 - **回溯與續傳**：關閉回溯時會移除上次回溯加入的片段；續傳時沿用上次的排序鍵模式，避免同一片段存兩份。

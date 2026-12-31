@@ -73,7 +73,9 @@ def redact_options(options: dict[str, Any]) -> dict[str, Any]:
     """Options.model_dump() → 可寫入記錄檔的版本"""
     out: dict[str, Any] = {}
     for name, value in options.items():
-        if value in ("", None) or isinstance(value, bool):
+        if name == "accounts" and value is not None:
+            out[name] = f"{MASK}（{'、'.join(value) or '無'}）"
+        elif value in ("", None) or isinstance(value, bool):
             out[name] = value
         elif name in ("password", "aria2_secret"):
             out[name] = MASK

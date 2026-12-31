@@ -346,7 +346,7 @@ async def decrypt_cenc(src: Path, dst: Path, key: str, kid: Optional[str] = None
                 raise CencError(out[-600:])
         else:
             await run_in_thread(f"解密 {label or src.name}", src.stat().st_size, decrypt_file,
-                                src, tmp, {**({kid: key} if kid else {}), "": key}, fmt=size)
+                                src, tmp, {**({kid: key} if kid else {}), "": key}, fmt=size, stage="decrypt")
     except (CencError, OSError, ValueError) as e:
         tmp.unlink(missing_ok=True)
         await log.error(f"解密失敗：{e}")

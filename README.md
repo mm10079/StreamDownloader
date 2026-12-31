@@ -42,16 +42,25 @@ pip install "streamdl[browser] @ git+https://github.com/mm10079/StreamDownloader
 
 ### 圖形介面（GUI）
 
-不想寫 .bat / .cmd 時可使用簡易圖形介面：
+不想寫 .bat / .cmd 時可使用圖形介面：
 
 ```bash
 streamdl-gui            # pip 安裝後
 python -m streamdl_gui  # 或從原始碼執行
 ```
 
-- 填入網址、勾選常用選項後按「開始下載」；網址留空則開啟瀏覽器監控
+- 按「新增下載」，或在視窗內按 Ctrl+V 貼上網址；網址留空則開啟瀏覽器監控
+- **下載佇列**：可同時下載多個任務（預設上限 3，可在「設定 → 一般」調整），超過的排隊。整列依進度填色並標示狀態
+- 「停止」：停止追蹤直播並完成進行中的下載；再按一次強制停止，之後按「續傳」繼續
+- 直接網址的預設檔名是 `media`，不同來源會自動改為 `media (2)`、`media (3)`…
 - 帳密、是否下載偵測到的串流等詢問以對話框顯示
-- 「停止」：停止追蹤直播並完成進行中的下載；再按一次強制停止（之後可續傳）
+- **右鍵選單**（任務列）：開啟資料夾；移動路徑（下載中的任務在結束後才移動，目的地有同名項目時不動任何檔案）；刪除任務（只移除，或連同這個任務產生的檔案移到資源回收筒）
+- **畫質**：最高、最低、輸入次序、手動選擇（讀到清單時列出解析度與位元率；續傳沿用同一個畫質）
+- **併發下載數**：每個任務同時下載的片段數（預設 8）
+- **網站帳號**：每個網站各存一組，只交給該網站。舊版的單一帳號需在此指定網站後才會使用
+- **支援**：列出目前載入的適配器（含外掛）與載入失敗的項目
+- 「設定」以標籤分類；配色可選深色（預設）或淺色
+- **更新**：啟動時查詢本專案的 GitHub Releases，有新版只通知；按「下載更新」才下載，驗證大小與 SHA-256 後，等所有任務結束才替換並重新啟動（僅 exe 版；其他安裝方式開啟下載頁面）。可在「關於與更新」關閉自動檢查
 - 設定自動存到 `文件\StreamDownloader\config.json`，下次開啟時帶入
 - 密碼預設不儲存；勾選「記住密碼」時以 Windows 帳號加密（DPAPI）後存入設定檔，只有同一台電腦的同一個 Windows 使用者能解開。取消勾選即刪除
 
@@ -151,6 +160,7 @@ StreamDownloader.exe "https://example.com/manifest.mpd" --key KID:KEY
 | `-t`, `--title` | media | 無法從網站取得標題時使用的檔名 |
 | `-o`, `--output` | downloads | 輸出資料夾 |
 | `-q`, `--quality` | 0 | 畫質序號，0 為最高 |
+| `--quality-mode` | index | `index` 依 `--quality`、`highest`、`lowest`、`ask` 讀到清單時詢問 |
 | `--referer` | | Referer 標頭（直接下載串流網址時使用） |
 | `--user-agent` | Chrome UA | User-Agent（使用瀏覽器時以瀏覽器實際值為準） |
 | `--cookies` | | cookies 檔案（Netscape 格式）或 `a=1; b=2` 字串 |
@@ -245,7 +255,7 @@ else:
 ```python
 def hook(event):
     if event["type"] == "progress":
-        # status：started / running / finished / error
+        # status：started / running / finished / error；stage：download / live / decrypt / concat / merge
         print(event["description"], event["completed"], event["total"], event["status"])
     else:                        # {"type": "log", "level": "INFO", "message": "..."}
         print(event["level"], event["message"])
@@ -262,7 +272,8 @@ streamdl.download(url, progress_hook=hook)
 | 瀏覽器 | 下載完成後立即關閉（`interactive=True` 時才會等待 Enter） |
 | 停止 | 傳入 `stop=asyncio.Event()`，設定後停止追蹤直播並完成進行中的下載 |
 | 參數檢查 | 參數名稱拼錯會拋出 `pydantic.ValidationError` |
-| 並行 | 可同時執行多個 `adownload`，各自的 `progress_hook` 互不干擾 |
+| 任務狀態 | 另有 `type == "state"` 事件（`job`、`downloading`、`waiting`、`lingering`），不需要時忽略即可 |
+| 並行 | 可同時執行多個 `adownload`，各自的 `progress_hook` 互不干擾；寫入同名輸出的第二個串流會回報錯誤 |
 
 回傳的 `DownloadResult`：
 

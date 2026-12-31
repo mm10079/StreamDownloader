@@ -85,6 +85,9 @@ SYNC_INTERVAL = 10
 class SingularLiveExtractor(InfoExtractor):
     config = ExtractorConfig(
         name="singular-live",
+        display_name="SINGULAR LIVE",
+        url_types=["活動頁 /event/detail/…", "播放頁 /play/…"],
+        domains=["singular-live.thinkr.jp"],
         description="SINGULAR LIVE 直播 / 存檔（ULIZA 播放器）與附件",
         valid_url_regex=DOMAIN_RE + r"/[a-z]{2}(?:-[A-Za-z]+)?/(?:event/detail|play)/",
         site_url_regex=DOMAIN_RE,
@@ -333,6 +336,7 @@ class SingularLiveExtractor(InfoExtractor):
         if not wait:
             raise SingularError(f"內容尚未開放（{target_time:%Y-%m-%d %H:%M}），未啟用 --wait")
         await log.info(f"SINGULAR LIVE：等待開放 {target_time:%Y-%m-%d %H:%M:%S}")
+        await log.state("waiting")
         while (remain := (target_time - datetime.now().astimezone()).total_seconds()) > 0:
             try:
                 await asyncio.wait_for(ctx.stop.wait(), timeout=min(remain, 600))

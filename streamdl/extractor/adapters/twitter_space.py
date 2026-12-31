@@ -33,6 +33,8 @@ def folder_name(title: str, broadcast: Optional[datetime]) -> str:
 class TwitterSpaceExtractor(InfoExtractor):
     config = ExtractorConfig(
         name="twitter-space",
+        display_name="Twitter（X）Space",
+        url_types=["pscp.tv 的 m3u8 網址"],
         description="Twitter（X）Space 錄音 / 直播（pscp.tv m3u8）",
         valid_url_regex=r"^https?://[^/]*\.pscp\.tv/.+\.m3u8",
         priority=10,

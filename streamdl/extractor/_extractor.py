@@ -1,8 +1,10 @@
 import asyncio
+import threading
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, List, Optional
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
@@ -12,6 +14,8 @@ from ..session import Session, SessionManager
 
 if TYPE_CHECKING:
     from ..driver.base_driver import BaseBrowser
+
+_BROWSER_START = threading.Lock()
 
 
 class ExtractorConfig(BaseModel):
@@ -28,6 +32,24 @@ class ExtractorConfig(BaseModel):
     need_driver: bool = False               # 是否需要啟動瀏覽器
     need_single_driver_session: bool = False  # 每個視角是否需要獨立 session（Session.fork）
     need_auth: bool = False
+
+    # 前端顯示與帳密範圍（外掛可省略，省略時以 name / description 顯示）
+    display_name: str = ""
+    url_types: List[str] = []               # 支援的網址類型（給使用者看的說明）
+    domains: List[str] = []                 # 帳密只交給這些網域（含子網域）的網址
+
+
+def options_for(options: Options, extractor: "InfoExtractor", url: str) -> Options:
+    """依網站取出帳密。options.accounts 為 None（CLI、直接呼叫 API）時維持原本的 account / password；
+    否則只有「這個提取器」且「網址屬於它的網域」時才填入，其他情況一律清空"""
+    if options.accounts is None:
+        return options
+    config = extractor.config
+    host = (urlsplit(url).hostname or "").lower()
+    trusted = any(host == d or host.endswith("." + d) for d in config.domains) if config.domains else True
+    entry = options.accounts.get(config.name) if config.need_auth and trusted else None
+    entry = entry or {}
+    return options.model_copy(update={"account": entry.get("account", ""), "password": entry.get("password", "")})
 
 
 @dataclass
@@ -63,6 +85,26 @@ class ExtractContext:
         elif self.handoff is not None:
             browser, self.handoff = self.handoff, None
             await self.close_browser(browser)           # 提取器不沿用（例如不需固定設定檔）→ 關閉，避免殘留視窗
+        # 多個下載同時進行時（各自在自己的執行緒），「檢查設定檔是否占用 → 啟動 Chrome」必須逐一進行，
+        # 否則兩邊都以為固定設定檔可用；undetected-chromedriver 同時改寫 chromedriver 也會失敗
+        while not _BROWSER_START.acquire(blocking=False):
+            await asyncio.sleep(0.2)
+        try:
+            browser, source = await self._launch_browser(profile, want_headless, get_browser_class, BrowserType)
+        finally:
+            _BROWSER_START.release()
+        if source is not None:
+            try:
+                cookies = await asyncio.to_thread(source.export_cookies)
+                count = await asyncio.to_thread(browser.import_cookies, cookies)
+                await log.debug(f"已從原瀏覽器複製 {count} 個 cookies")
+            except Exception as e:
+                await log.debug(f"複製 cookies 失敗：{type(e).__name__}: {e}")
+        return browser
+
+    async def _launch_browser(self, profile: bool, want_headless: bool, get_browser_class, BrowserType):
+        from pathlib import Path
+        from ..utils import log
         try:
             browser = get_browser_class(BrowserType.UC)()
             from undetected_chromedriver import ChromeOptions
@@ -96,14 +138,7 @@ class ExtractContext:
             await asyncio.to_thread(browser.close)      # 刪除設定檔副本
             raise
         self.browsers.append(browser)
-        if source is not None:
-            try:
-                cookies = await asyncio.to_thread(source.export_cookies)
-                count = await asyncio.to_thread(browser.import_cookies, cookies)
-                await log.debug(f"已從原瀏覽器複製 {count} 個 cookies")
-            except Exception as e:
-                await log.debug(f"複製 cookies 失敗：{type(e).__name__}: {e}")
-        return browser
+        return browser, source
 
     async def close_browser(self, browser: "BaseBrowser") -> None:
         """提前關閉單一瀏覽器（例如監控用瀏覽器交接後）"""

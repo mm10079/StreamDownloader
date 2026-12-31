@@ -173,7 +173,7 @@ def test_runner_soft_and_force_stop(monkeypatch):
 
 # ---------------- 表單 ----------------
 @pytest.fixture
-def app(tmp_path):
+def app(tmp_path, monkeypatch):
     tk = pytest.importorskip("tkinter")
     from streamdl_gui.app import App
     try:
@@ -182,6 +182,7 @@ def app(tmp_path):
         pytest.skip(f"沒有可用的顯示環境：{e}")
     window.withdraw()
     yield window
+    monkeypatch.undo()          # 先還原測試換掉的方法，dispose 之後就無法還原
     dispose(window)
 
 
@@ -196,8 +197,8 @@ def test_form_saves_without_password(app, tmp_path):
     app.unlocked.update({"backfill", "plugins"})
     app.vars["backfill"].set(True)
     app.vars["plugins"].set(r"D:\外掛")
-    app.password_var.set("secret")
-    assert app.form_options()["password"] == "secret"
+    app.accounts["zaiko"] = {"account": "me", "password": "secret", "remember": False}
+    assert app.form_options()["accounts"] == {"zaiko": {"account": "me", "password": "secret"}}
     app.save_settings()
     raw = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
     assert raw["options"]["backfill"] is True and raw["options"]["plugins"] == r"D:\外掛"
@@ -236,20 +237,18 @@ def test_remember_password_roundtrip(tmp_path):
     except tk.TclError as e:
         pytest.skip(f"沒有可用的顯示環境：{e}")
     first.withdraw()
-    first.password_var.set("my secret")
-    first.remember_password.set(True)
+    first._set_account("zaiko", {"account": "me", "password": "my secret", "remember": True})
     first.save_settings()
     dispose(first)
     text = path.read_text(encoding="utf-8")
-    assert "my secret" not in text and json.loads(text)["credentials"]["password_dpapi"]
+    assert "my secret" not in text and json.loads(text)["accounts"]["zaiko"]["password_dpapi"]
 
     second = App(settings_path=path)
     second.withdraw()
-    assert second.password_var.get() == "my secret" and second.remember_password.get() is True
-    second.remember_password.set(False)         # 取消勾選 → 刪除已儲存的密碼
-    second.save_settings()
+    assert second.accounts["zaiko"] == {"account": "me", "password": "my secret", "remember": True}
+    second._set_account("zaiko", {**second.accounts["zaiko"], "remember": False})     # 取消勾選 → 刪除已儲存的密碼
     dispose(second)
-    assert "credentials" not in json.loads(path.read_text(encoding="utf-8"))
+    assert json.loads(path.read_text(encoding="utf-8"))["accounts"] == {"zaiko": {"account": "me"}}
 
 
 @needs_dpapi
@@ -263,7 +262,7 @@ def test_undecryptable_password_is_dropped(tmp_path):
     except tk.TclError as e:
         pytest.skip(f"沒有可用的顯示環境：{e}")
     app.withdraw()
-    assert app.password_var.get() == "" and app.remember_password.get() is False
+    assert app.legacy is None and app.accounts == {}
     dispose(app)
 
 
@@ -333,16 +332,14 @@ def test_locked_features_hidden_and_forced_off(app):
 
 
 def test_unlock_dialog_flow(app, test_codes, monkeypatch, tmp_path):
-    from streamdl_gui import app as app_mod
     answers = iter(["錯的", TEST_CODE])
     shown = []
-    monkeypatch.setattr(app_mod.simpledialog, "askstring", lambda *a, **k: next(answers))
-    monkeypatch.setattr(app_mod.messagebox, "showerror", lambda *a, **k: shown.append(("error", a[1])))
-    monkeypatch.setattr(app_mod.messagebox, "showinfo", lambda *a, **k: shown.append(("info", a[1])))
+    monkeypatch.setattr(app, "_ask_string", lambda *a, **k: next(answers))
+    monkeypatch.setattr(app, "_message", lambda title, text, *a, **k: shown.append(text))
     app._unlock()
-    assert shown[-1] == ("error", "代碼不正確") and app.is_locked("backfill")
+    assert shown[-1] == "代碼不正確" and app.is_locked("backfill")
     app._unlock()
-    assert shown[-1][0] == "info" and not app.is_locked("backfill") and not app.is_locked("plugins")
+    assert shown[-1].startswith("已解鎖") and not app.is_locked("backfill") and not app.is_locked("plugins")
     assert app.check_widgets["backfill"].winfo_manager() == "grid"
     raw = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
     assert raw["unlocked"] == ["backfill", "plugins"]

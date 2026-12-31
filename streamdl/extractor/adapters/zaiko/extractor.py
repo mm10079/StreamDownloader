@@ -23,6 +23,7 @@ import asyncio
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any, Optional
 
 from ....core.models import AttachmentKind, AttachmentSpec, MediaJob, StreamKind, StreamSpec
@@ -99,6 +100,9 @@ done({state: verified ? 'waiting' : 'verifying', turnstile});
 class ZaikoExtractor(InfoExtractor):
     config = ExtractorConfig(
         name="zaiko",
+        display_name="zaiko",
+        url_types=["活動頁", "電子票券頁", "直播間"],
+        domains=["zaiko.io"],
         description="zaiko 線上直播 / 存檔（進入直播間擷取串流）與附件",
         valid_url_regex=VALID_URL_RE,
         site_url_regex=SITE_RE,
@@ -233,6 +237,7 @@ class ZaikoExtractor(InfoExtractor):
             if not wait:
                 raise ZaikoError(f"尚未開始（{first:%Y-%m-%d %H:%M}），未啟用 --wait")
             await log.info(f"zaiko：等待開始 {first:%Y-%m-%d %H:%M:%S}（開演前 1 分鐘進入直播間）")
+            await log.state("waiting")
             while (remain := (first - datetime.now().astimezone()).total_seconds() - 60) > 0:
                 try:
                     await asyncio.wait_for(ctx.stop.wait(), timeout=min(remain, 600))
@@ -362,6 +367,10 @@ class ZaikoExtractor(InfoExtractor):
         announced = hinted = False
         status: dict = {}
         while time.monotonic() - start < LOGIN_READY_WAIT and not ctx.stop.is_set():
+            host = urlsplit(await asyncio.to_thread(lambda: browser.current_url)).hostname or ""
+            if not (host == "zaiko.io" or host.endswith(".zaiko.io")):
+                await asyncio.sleep(POLL)       # 被導到其他網站：不填帳密
+                continue
             now = time.monotonic()
             allow = form_at is not None and now - form_at >= FORM_SETTLE
             try:
@@ -422,6 +431,7 @@ class ZaikoExtractor(InfoExtractor):
                               f"可以在瀏覽器中自行進入並開始播放：{target}")
         else:
             await log.info(f"zaiko：已進入「{room.label}」直播間，等待播放器載入串流（未自動播放時請按播放）")
+        await log.state("waiting")
         last_remind = last_reload = time.monotonic()
         while not ctx.stop.is_set():
             try:

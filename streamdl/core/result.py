@@ -35,6 +35,7 @@ class DownloadResult:
     attachments: list[AttachmentOutcome] = field(default_factory=list)
     error: Optional[str] = None         # 解析階段的錯誤（例如不支援的網址、登入失敗）
     log_file: Optional[Path] = None     # 本次執行的詳細記錄檔（--log-file）
+    cancelled: bool = False             # 使用者取消（例如取消選擇畫質）
 
     @property
     def ok(self) -> bool:

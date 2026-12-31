@@ -31,6 +31,9 @@ class Options(BaseModel):
     per_host: int = Field(default=6, description="單一主機同時下載數")
     retries: int = Field(default=5, description="每個片段的重試次數")
     quality: int = Field(default=0, description="畫質序號，0 為最高，數字越大畫質越低（HLS / DASH 影像軌）")
+    quality_mode: Literal["index", "highest", "lowest", "ask"] = Field(
+        default="index", description="畫質選擇方式：index 依 --quality 的序號、highest 最高、lowest 最低、ask 讀到清單時詢問"
+                                     "（無法詢問時改依 --quality）")
     backfill: bool = Field(default=False, description="嘗試回溯播放清單以外的較早片段")
     backfill_distance: int = Field(default=10000, description="連續序號時往回搜尋的最大距離")
     decrypt: bool = Field(default=False, description="下載中同步解密片段")
@@ -53,6 +56,10 @@ class Options(BaseModel):
     # 網站帳號（建議用環境變數 STREAMDL_ACCOUNT / STREAMDL_PASSWORD，避免密碼出現在指令或 .cmd 檔）
     account: str = Field(default_factory=lambda: os.environ.get("STREAMDL_ACCOUNT", ""), description="網站登入帳號")
     password: str = Field(default_factory=lambda: os.environ.get("STREAMDL_PASSWORD", ""), description="網站登入密碼")
+
+    # 依網站分別提供的帳密（API / GUI 用，CLI 沒有對應參數）：{提取器名稱: {"account": …, "password": …}}
+    # 提供時（即使是空的）account / password 不再使用：每個網站提取器只拿得到自己的那一組
+    accounts: Optional[dict[str, dict[str, str]]] = Field(default=None, repr=False, description="各網站帳密")
 
     # 網站內容
     media: bool = Field(default=True, description="下載影音串流")

@@ -12,6 +12,7 @@ from ...fetcher import FetchRequest, fetch_with_retry, request_text
 from ...utils import log
 from ...utils.paths import StreamPaths, url_basename
 from ..base import StreamContext, StreamError, StreamProtocol, StreamResult
+from ..quality import select_quality
 from . import parser
 from ...postprocess.cenc import init_kids, pick_cenc_key
 from .decrypt import check_aes128, decrypt_aes128, head_signature, resolve_iv
@@ -62,7 +63,8 @@ class HlsProtocol(StreamProtocol):
         if len(self._user_keys) > 1:
             await self._verify_user_keys()
 
-        self._progress = await log.Progress.create(self.paths.title, total=len(self.store))
+        self._progress = await log.Progress.create(self.paths.title, total=len(self.store),
+                                                   stage="live" if playlist.is_live else "download")
         try:
             async with asyncio.TaskGroup() as tg:
                 self._tg = tg
@@ -135,7 +137,8 @@ class HlsProtocol(StreamProtocol):
         master = parser.parse_master(text, self.master_url)
         if not master.variants:
             raise StreamError("主播放清單沒有任何畫質")
-        variant = master.variants[min(self.ctx.stream.quality, len(master.variants) - 1)]
+        index = await select_quality(self.ctx, [(v.resolution, v.bandwidth) for v in master.variants])
+        variant = master.variants[index]
         audio = master.audio_for(variant)
         if self.track == "audio":
             if audio is None:
@@ -612,6 +615,7 @@ class HlsProtocol(StreamProtocol):
         ext = Path(done[0].filename).suffix.lstrip(".").lower()
         output = self.paths.final("m4a" if ext in AUDIO_EXTS and self.audio is None else "mp4")
         if self._progress:
+            await self._update_progress()      # 前端顯示的片段數以收尾時為準
             msg = f"[{self.name}] 完成 {len(done)} 個片段" + (f"，失敗 {len(failed)} 個" if failed else "")
             await (self._progress.fail(msg) if failed else self._progress.done(msg))
         result = StreamResult(complete=not failed, output=output, playlist=playlist, failed=[s.url for s in failed])

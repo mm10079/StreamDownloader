@@ -19,6 +19,7 @@ class StreamContext:
     fetcher: Fetcher
     output_dir: Path
     stop: asyncio.Event = field(default_factory=asyncio.Event)   # 軟停止：不再追新片段，完成進行中的下載
+    quality_index: Optional[int] = None     # 已決定的畫質（由高到低的索引）
 
 
 @dataclass
@@ -33,6 +34,10 @@ class StreamResult:
 
 class StreamError(Exception):
     pass
+
+
+class SelectionCancelled(Exception):
+    """使用者取消選擇畫質：停止整個下載"""
 
 
 class StreamProtocol(ABC):

@@ -19,6 +19,8 @@ def build_parser() -> argparse.ArgumentParser:
     """依 Options 欄位自動產生參數（沿用舊專案的作法）"""
     parser = argparse.ArgumentParser(prog="streamdl", description="串流下載器")
     for name, field in Options.model_fields.items():
+        if name == "accounts":      # 只供 API / GUI：密碼不放在命令列
+            continue
         if name == "url":
             parser.add_argument("url", nargs="?", default="", help="串流或網站網址")
             continue

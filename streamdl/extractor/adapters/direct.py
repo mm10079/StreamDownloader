@@ -18,6 +18,8 @@ FILE_EXTS = {".mp4", ".m4a", ".mp3", ".aac", ".webm", ".mkv", ".flv", ".ts"}
 class DirectExtractor(InfoExtractor):
     config = ExtractorConfig(
         name="direct",
+        display_name="直接網址",
+        url_types=["m3u8", "mpd", "一般媒體檔"],
         description="m3u8 / mpd / 一般媒體檔網址",
         valid_url_regex=r"^https?://",
         priority=1000,          # 最後才比對，讓網站專用提取器優先

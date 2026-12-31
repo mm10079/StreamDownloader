@@ -26,6 +26,7 @@ from ...postprocess.progress import run_in_thread
 from ...utils import log
 from ...utils.paths import StreamPaths, url_basename
 from ..base import StreamContext, StreamError, StreamProtocol, StreamResult
+from ..quality import select_quality
 from .parser import Manifest, MpdError, Representation, parse_mpd
 
 SAVE_EVERY = 20
@@ -215,7 +216,8 @@ class DashProtocol(StreamProtocol):
                     for seg in track.store.pending():       # 先排上次未完成的（續傳）
                         self.schedule(track, seg)
                     track.ingest(manifest.find(track.rep_id, track.kind))   # 新片段在 ingest 內排程
-                    track.progress = await log.Progress.create(track.title, total=len(track.store))
+                    track.progress = await log.Progress.create(track.title, total=len(track.store),
+                                                                stage="live" if manifest.dynamic else "download")
                     if allow_backfill and track.template is not None:
                         tg.create_task(self._guard(track.backfill(), f"{track.kind} 軌回溯"))
                 if manifest.dynamic:
@@ -261,7 +263,9 @@ class DashProtocol(StreamProtocol):
         videos, audios = manifest.by_type("video"), manifest.by_type("audio")
         chosen: list[tuple[str, Representation]] = []
         if videos:
-            chosen.append(("video", videos[min(self.ctx.stream.quality, len(videos) - 1)]))
+            index = await select_quality(self.ctx, [
+                (f"{r.height}p" if r.height else "", r.bandwidth) for r in videos])
+            chosen.append(("video", videos[index]))
         if audios:
             chosen.append(("audio", audios[0]))
         if not chosen:
@@ -371,6 +375,7 @@ class DashProtocol(StreamProtocol):
             failed += [s.url for s in bad]
             msg = f"[{track.title}] 完成 {len(track.store) - len(bad)} 個片段" + (f"，失敗 {len(bad)} 個" if bad else "")
             if track.progress:
+                await track.update_progress()
                 await (track.progress.fail(msg) if bad else track.progress.done(msg))
 
         audio_only = all(t.kind == "audio" for t in self.tracks)
@@ -381,7 +386,7 @@ class DashProtocol(StreamProtocol):
 
         files = []
         for track in self.tracks:
-            path = await run_in_thread(f"串接 {track.title}", len(track.store), track.concat)
+            path = await run_in_thread(f"串接 {track.title}", len(track.store), track.concat, stage="concat")
             if track.key_candidates:
                 sample = track.sample()
                 track.decrypt_key = await pick_cenc_key(sample, track.key_candidates, self.ctx.options.ffmpeg)
