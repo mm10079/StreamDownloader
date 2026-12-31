@@ -89,11 +89,118 @@ class Link(tk.Label):
             self.bind(sequence, lambda _e: command())
 
 
-def entry(parent, style: Style, variable: tk.Variable, **kw) -> tk.Entry:
+# 單行輸入框顯示的上限。Tk 排版單行文字的時間隨長度平方成長，有換行時更慢（4,000 字元就要數秒）
+MAX_LINE = 2000
+
+
+def one_line(text: str) -> str:
+    """貼上的內容只取第一個非空行，並去掉控制字元"""
+    line = next((l for l in text.splitlines() if l.strip()), "")
+    return "".join(ch for ch in line if ch >= " ").strip()
+
+
+def _unsafe(text: str) -> bool:
+    return len(text) > MAX_LINE or any(ch in text for ch in "\r\n\t")
+
+
+class LineEntry(tk.Entry):
+    """單行輸入框：不適合直接顯示的值（很長、多行，或 describe 回傳摘要）只顯示摘要，完整值留在 variable。
+
+    摘要狀態為唯讀，按 Delete / Backspace 清除，貼上則整個取代。
+    paste：貼上的文字先經過它；describe(值)：回傳要顯示的摘要，None 表示照原樣顯示。
+    """
+
+    def __init__(self, parent, variable: tk.Variable, paste: Callable[[str], str] = one_line,
+                 describe: Optional[Callable[[str], Optional[str]]] = None,
+                 on_content: Optional[Callable[[str], None]] = None, **kw):
+        self.value, self.paste, self.describe, self.on_content = variable, paste, describe, on_content
+        self.mask = kw.get("show", "")
+        self.shown = tk.StringVar(parent)
+        super().__init__(parent, textvariable=self.shown, **kw)
+        self.summary = False
+        self._syncing = False
+        self._traces = [(self.value, self.value.trace_add("write", lambda *_: self._from_value())),
+                        (self.shown, self.shown.trace_add("write", lambda *_: self._to_value()))]
+        self.bind("<<Paste>>", self._on_paste)
+        for key in ("<Delete>", "<BackSpace>"):
+            self.bind(key, self._clear_summary)
+        self._from_value()
+
+    def _from_value(self) -> None:
+        if self._syncing:
+            return
+        value = str(self.value.get())
+        text = self.describe(value) if self.describe else None
+        if text is None and _unsafe(value):
+            text = f"內容太長，不直接顯示（{len(value):,} 字元）"
+        self._syncing = True
+        try:
+            if (text is not None) != self.summary:
+                self.summary = text is not None
+                self.configure(state="readonly" if self.summary else "normal", show="" if self.summary else self.mask)
+            self.shown.set(value if text is None else text)
+        finally:
+            self._syncing = False
+
+    def _to_value(self) -> None:
+        if self._syncing or self.summary:
+            return
+        self._syncing = True
+        try:
+            self.value.set(self.shown.get())
+        finally:
+            self._syncing = False
+
+    def _on_paste(self, _event=None) -> str:
+        if str(self["state"]) == "disabled":
+            return "break"
+        try:
+            text = self.paste(self.clipboard_get())
+        except tk.TclError:
+            return "break"
+        if not text:
+            return "break"
+        content = bool(self.describe and self.describe(text) is not None)
+        if content or self.summary:
+            self.value.set(text)
+        else:
+            start, end = self.index("insert"), self.index("insert")
+            if self.selection_present():
+                start, end = self.index("sel.first"), self.index("sel.last")
+            current = self.shown.get()
+            new = current[:start] + text + current[end:]
+            if _unsafe(new):
+                self.value.set(new)
+            else:
+                self.shown.set(new)
+                self.icursor(start + len(text))
+                self.selection_clear()
+        if content and self.on_content:
+            self.on_content(text)
+        return "break"
+
+    def _clear_summary(self, _event=None) -> Optional[str]:
+        if not self.summary or str(self["state"]) == "disabled":
+            return None
+        self.value.set("")
+        return "break"
+
+    def destroy(self) -> None:
+        for variable, trace in self._traces:
+            try:
+                variable.trace_remove("write", trace)
+            except tk.TclError:
+                pass
+        self._traces = []
+        super().destroy()
+
+
+def entry(parent, style: Style, variable: tk.Variable, **kw) -> LineEntry:
     c = style.c
-    return tk.Entry(parent, textvariable=variable, font=style.fonts["body"], bg=c["input"], fg=c["text"],
-                    insertbackground=c["text"], disabledbackground=c["input"], relief="flat",
-                    highlightthickness=1, highlightbackground=c["line"], highlightcolor=c["accent"], **kw)
+    return LineEntry(parent, variable, font=style.fonts["body"], bg=c["input"], fg=c["text"],
+                     insertbackground=c["text"], disabledbackground=c["input"], readonlybackground=c["input"],
+                     relief="flat", highlightthickness=1, highlightbackground=c["line"], highlightcolor=c["accent"],
+                     **kw)
 
 
 class Stepper(tk.Frame):
@@ -109,6 +216,7 @@ class Stepper(tk.Frame):
         self.entry.pack(side="left", padx=(style.px(6), 0), ipady=style.px(3))
         self.entry.bind("<Up>", lambda _e: self.step(1))
         self.entry.bind("<Down>", lambda _e: self.step(-1))
+        self.entry.bind("<<Paste>>", self._paste)
         arrows = tk.Frame(self, bg=c["input"])
         arrows.pack(side="right", fill="y")
         w, h = style.px(20), style.px(13)
@@ -117,6 +225,15 @@ class Stepper(tk.Frame):
             arrow.create_polygon([v * (w if i % 2 == 0 else h) for i, v in enumerate(points)], fill=c["text"])
             arrow.pack(expand=True, fill="both", pady=(0, 0 if delta < 0 else 1))
             arrow.bind("<Button-1>", lambda _e, d=delta: self.step(d))
+
+    def _paste(self, _event=None) -> str:
+        try:
+            digits = "".join(ch for ch in self.clipboard_get()[:100] if ch in "0123456789")[:6]
+        except tk.TclError:
+            digits = ""
+        if digits:
+            self.variable.set(digits)
+        return "break"
 
     def step(self, delta: int) -> str:
         try:

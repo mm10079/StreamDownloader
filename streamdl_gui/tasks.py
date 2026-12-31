@@ -91,7 +91,7 @@ class Task:
         if not self.url:
             return "瀏覽器捕捉"
         parts = urlsplit(self.url)
-        return f"{parts.netloc}{parts.path}" or self.url
+        return (f"{parts.netloc}{parts.path}" or self.url)[:200]
 
     @property
     def running(self) -> bool:
@@ -224,7 +224,7 @@ class Task:
             parts.append("直播持續追蹤，沒有總長度")
         elif self.state == STOPPING:
             parts.append("等待進行中的下載完成並合併")
-        return "・".join(parts) or self.url or "請在開啟的瀏覽器中前往播放頁面"
+        return "・".join(parts) or self.url[:200] or "請在開啟的瀏覽器中前往播放頁面"
 
 
 def _clock(seconds: float) -> str:
