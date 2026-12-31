@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 from streamdl import __release_date__, __version__
 from streamdl.core.options import Options
+from streamdl.session.cookies import is_cookie_path, load_user_cookies, parse_cookies
 from streamdl.utils import runlog
 from streamdl.utils.log import AskRequest
 from streamdl.utils.paths import default_log_dir, long_path, path_isdir
@@ -26,7 +27,7 @@ from streamdl.utils.paths import default_log_dir, long_path, path_isdir
 from . import config, files, plugins, preview, secret, sites, tasks, theme, unlock, update
 from .runner import DownloadRunner
 from .widgets import (Button, Check, Link, PopupMenu, QueueList, Row, Scrollbar, Segmented, Style, Stepper, TabBar,
-                      entry)
+                      entry, one_line)
 
 ICON_PATH = Path(__file__).with_name("assets") / "icon.ico"
 
@@ -42,7 +43,7 @@ CHECKS = [
 ]
 ADVANCED = [
     ("proxy", "代理伺服器", None),
-    ("cookies", "cookies 檔案或字串", "file"),
+    ("cookies", "cookies 檔案或內容", "file"),
     ("key", "解密金鑰", None),
     ("ffmpeg", "ffmpeg 路徑", "file"),
 ]
@@ -119,6 +120,11 @@ class App(tk.Tk):
         self.minsize(self.style.px(420), self.style.px(520))
         geometry = self.settings["window"].get("geometry")
         self.geometry(geometry if isinstance(geometry, str) else f"{self.style.px(920)}x{self.style.px(660)}")
+        if self.settings["cookies_plaintext"]:      # 舊版存的明文 cookies：立刻改寫成加密的
+            try:
+                config.save(self.settings, self.settings_path)
+            except OSError as e:
+                self.settings["cookies_problem"] = f"無法改寫設定檔，舊的明文 cookies 還在：{e}"
         self._load_accounts()
         self._build()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -130,6 +136,9 @@ class App(tk.Tk):
         if check_updates and self.settings["ui"]["check_updates"]:
             self.after(800, lambda: self.check_update(manual=False))
         self.after(300, self._warn_output_fallback)
+        if self.settings["cookies_problem"]:
+            self._append_log(self.settings["cookies_problem"], "warning")
+            self.after(400, lambda: self._notice("cookies", self.settings["cookies_problem"], link=False))
 
     def _warn_output_fallback(self) -> None:
         """程式所在位置不能寫入、因而用回原本的預設位置時提示（同一位置只跳一次視窗）"""
@@ -554,8 +563,30 @@ class App(tk.Tk):
         first.focus_set()
 
     def _tab_network(self, f) -> None:
-        for i, (name, label, browse) in enumerate(ADVANCED):
-            self._field(f, i, label, self.vars[name], browse=browse)
+        row = 0
+        for name, label, browse in ADVANCED:
+            extra = {}
+            if name == "cookies":
+                extra = {"paste": _cookies_paste, "describe": _cookies_summary,
+                         "on_content": lambda text: self._check_cookies(text)}
+            self._field(f, row, label, self.vars[name], browse=browse, **extra)
+            row += 1
+            if name == "cookies":
+                line = tk.Frame(f, bg=f["bg"])
+                line.grid(row=row, column=1, columnspan=2, sticky="w")
+                self._note(line, "可貼上 JSON 等內容（加密儲存）").pack(side="left")
+                Link(line, self.style, "清除", lambda: self.vars["cookies"].set("")).pack(side="left",
+                                                                                       padx=self.style.px(10))
+                row += 1
+
+    def _check_cookies(self, source: str, parent=None) -> bool:
+        """cookies 無法使用時說明原因（訊息不含內容）"""
+        try:
+            load_user_cookies(source)
+        except (ValueError, OSError) as e:
+            self._message("cookies 無法使用", str(e), parent=parent)
+            return False
+        return True
 
     def _tab_debug(self, f) -> None:
         for i, (name, label, _) in enumerate(DEBUG_CHECKS):
@@ -843,7 +874,7 @@ class App(tk.Tk):
             "quality": tk.StringVar(window, str(self.form_options().get("quality", 0))),
             "quality_mode": tk.StringVar(window, self.vars["quality_mode"].get()),
         }
-        url_entry = self._field(body, 0, "網址", fields["url"], width=58)[1]
+        url_entry = self._field(body, 0, "網址", fields["url"], width=58, paste=_url_paste)[1]
         if pasted:
             kind = "・串流網址（DASH）" if ".mpd" in url.lower() else "・串流網址（HLS）" if ".m3u8" in url.lower() else ""
             hint = f"已從剪貼簿帶入{kind}"
@@ -886,6 +917,8 @@ class App(tk.Tk):
         except Exception as e:
             self._message("設定有誤", _validation_message(e), parent=parent)
             return None
+        if not self._check_cookies(self.form_options().get("cookies", ""), parent=parent):
+            return None
         self.save_settings()
         try:
             task = self.queue.add(url, overrides)
@@ -895,7 +928,8 @@ class App(tk.Tk):
         if task.overrides["title"] != overrides["title"]:
             self._append_log(f"「{overrides['title']}」已被其他下載使用，改用「{task.overrides['title']}」",
                              "warning", task.id)
-        self._append_log(f"加入佇列：{url or '（開啟瀏覽器捕捉）'}", "info", task.id)
+        shown = url if len(url) <= 200 else url[:200] + "…"
+        self._append_log(f"加入佇列：{shown or '（開啟瀏覽器捕捉）'}", "info", task.id)
         self.show_page(PAGES[0])
         self._refresh_queue()
         return task
@@ -1855,6 +1889,27 @@ class App(tk.Tk):
             self.queue.shutdown()
         self.save_settings()
         self.destroy()
+
+
+def _url_paste(text: str) -> str:
+    """多行內容（例如整段聊天訊息）取其中的網址"""
+    return (tasks.url_from_text(text) if "\n" in text.strip() else "") or one_line(text)
+
+
+def _cookies_paste(text: str) -> str:
+    text = text.strip().lstrip("\ufeff")
+    quoted = len(text) > 2 and text[0] == text[-1] == '"' and "\n" not in text       # 檔案總管的「複製為路徑」
+    return text[1:-1] if quoted else text
+
+
+def _cookies_summary(value: str) -> Optional[str]:
+    """貼上的 cookies 不顯示內容；檔案路徑照原樣顯示"""
+    if not value or is_cookie_path(value):
+        return None
+    try:
+        return f"已貼上 {len(parse_cookies(value))} 筆 cookies"
+    except ValueError as e:
+        return f"無法使用：{e}"
 
 
 def _validation_message(e: Exception) -> str:

@@ -5,6 +5,7 @@
 
 密碼：預設不儲存。使用者勾選「記住密碼」時，只寫入以 Windows DPAPI 加密後的內容
 （credentials.password_dpapi，見 secret.py）；明文密碼一律不寫入。
+cookies：檔案路徑照原樣寫在 options.cookies；貼上的內容比照密碼，只寫 DPAPI 加密後的 cookies_dpapi。
 """
 import json
 import os
@@ -13,9 +14,10 @@ from pathlib import Path
 from typing import Any, Optional
 from uuid import uuid4
 
+from streamdl.session.cookies import is_cookie_path
 from streamdl.utils.paths import app_data_dir, documents_dir  # noqa: F401（documents_dir 供外部使用）
 
-from . import unlock
+from . import secret, unlock
 from .tasks import DEFAULT_LIMIT, MAX_LIMIT
 from .theme import DEFAULT_THEME, THEMES
 
@@ -99,6 +101,8 @@ def default_settings() -> dict[str, Any]:
         "credentials": {},
         "accounts": {},
         "unlocked": [],
+        "cookies_problem": "",   # 讀取設定時 cookies 無法還原或無法加密的原因（不寫入）
+        "cookies_plaintext": False,  # 舊設定檔有明文 cookies，需要立刻改寫（不寫入）
         "output_notice": "",     # 已提示過「無法寫入」的資料夾
     }
 
@@ -127,6 +131,16 @@ def load(path: Optional[Path] = None) -> dict[str, Any]:
         if not isinstance(output, str) or not output.strip() or (old and same_path(output, legacy_output())):
             options.pop("output", None)
         settings["options"].update(options)
+        cookies = options.get("cookies")
+        if isinstance(cookies, str) and cookies and not is_cookie_path(cookies):
+            settings["cookies_plaintext"] = True
+    token = data.get("cookies_dpapi")
+    if isinstance(token, str) and token:
+        content = secret.decrypt(token)
+        if content is None:
+            settings["cookies_problem"] = "已儲存的 cookies 無法解密（可能是別台電腦或其他使用者的設定），請重新貼上"
+        else:
+            settings["options"]["cookies"] = content
     if isinstance(data.get("output_notice"), str):
         settings["output_notice"] = data["output_notice"]
     window = data.get("window")
@@ -169,6 +183,13 @@ def save(settings: dict[str, Any], path: Optional[Path] = None) -> Path:
     output = data["options"].get("output")
     if not output or same_path(output, default_output()):
         data["options"].pop("output", None)     # 預設值不寫入：移動 exe 後預設跟著走
+    cookies = data["options"].get("cookies")
+    if cookies and not is_cookie_path(str(cookies)):      # 貼上的內容：不可明文寫入
+        del data["options"]["cookies"]
+        try:
+            data["cookies_dpapi"] = secret.encrypt(str(cookies))
+        except (OSError, RuntimeError) as e:
+            settings["cookies_problem"] = f"cookies 無法加密，這次不儲存：{e}"
     if settings.get("output_notice"):
         data["output_notice"] = settings["output_notice"]
     credentials = _clean_credentials(settings.get("credentials"))

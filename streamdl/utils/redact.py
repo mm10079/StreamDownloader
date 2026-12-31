@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
 
+from ..session.cookies import is_cookie_path
+
 MASK = "***"
 
 _URL = re.compile(r"""https?://[^\s"'<>（）「」\]\[]+""")
@@ -82,7 +84,7 @@ def redact_options(options: dict[str, Any]) -> dict[str, Any]:
         elif name == "key":
             out[name] = f"{MASK}（{len(str(value).split(','))} 組）"
         elif name == "cookies":
-            out[name] = str(value) if Path(str(value)).is_file() else f"{MASK}（{len(str(value))} 字元）"
+            out[name] = str(value) if is_cookie_path(str(value)) else f"{MASK}（{len(str(value))} 字元）"
         elif name == "account":
             out[name] = mask_email(str(value)) if "@" in str(value) else str(value)[:1] + MASK
         elif name in ("proxy", "url", "referer", "aria2_rpc"):

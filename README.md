@@ -196,7 +196,7 @@ StreamDownloader.exe "https://example.com/manifest.mpd" --key KID:KEY
 | `--quality-mode` | index | `index` 依 `--quality`、`highest`、`lowest`、`ask` 讀到清單時詢問 |
 | `--referer` | | Referer 標頭（直接下載串流網址時使用） |
 | `--user-agent` | Chrome UA | User-Agent（使用瀏覽器時以瀏覽器實際值為準） |
-| `--cookies` | | cookies 檔案（Netscape 格式）或 `a=1; b=2` 字串 |
+| `--cookies` | | cookies 檔案（Netscape `cookies.txt` 或瀏覽器擴充功能匯出的 JSON）、JSON 內容或 `a=1; b=2` 字串 |
 | `--proxy` | | 代理伺服器，例如 `http://127.0.0.1:8080` |
 | `-f`, `--fetcher` | httpx | 下載工具：`httpx` / `curl` / `browser` / `aria2` |
 | `--concurrency` | 8 | 全域同時下載數 |

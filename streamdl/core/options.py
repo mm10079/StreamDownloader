@@ -22,7 +22,7 @@ class Options(BaseModel):
     # 網路 / Session（只在直接下載串流網址時使用，網站提取器會自行決定）
     referer: str = Field(default="", description="Referer 標頭（直接下載串流網址時使用）")
     user_agent: str = Field(default=DEFAULT_USER_AGENT, description="User-Agent（使用瀏覽器時以瀏覽器實際值為準）")
-    cookies: str = Field(default="", description="cookies 檔案路徑（Netscape 格式）或 'a=1; b=2' 字串")
+    cookies: str = Field(default="", description="cookies 檔案路徑（Netscape 或 JSON）、JSON 內容或 'a=1; b=2' 字串")
     proxy: Optional[str] = Field(default=None, description="代理伺服器，例如 http://127.0.0.1:8080")
 
     # 下載
