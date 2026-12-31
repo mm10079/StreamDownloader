@@ -1,11 +1,16 @@
 # 專案狀態
 
-目前狀態、下一步與已知限制；規則與架構見 `AGENTS.md`。最後更新：2026-12-22。
+目前狀態、下一步與已知限制；規則與架構見 `AGENTS.md`。最後更新：2026-12-31（Claude-Sonnet-5-6）。
 
-## 目前狀態（2026-12-22）
+## 目前狀態（2026-12-31）
 
-- 測試：**230 passed**（2026-12-22，Python 3.12，已安裝 `setuptools`）
-- 未發布的變更：`CLAUDE.md` 拆成 `AGENTS.md` 與 `STATUS.md`；新增 `.gitignore`（程式未變動）
+- 測試：**277 passed**（2026-12-31，Python 3.12，Windows 10）
+- 未發布的變更：
+  - GUI 改版（AIT-49）：下載佇列（同時上限預設 3）、分頁設定、深色 / 淺色、貼上網址自動帶入、更新提示與自我更新
+  - 核心：進度事件加 `stage`、新增 `state` 事件；同時下載的保護（同名輸出、瀏覽器啟動、提取器載入、記錄檔名）
+  - `CLAUDE.md` 拆成 `AGENTS.md` 與 `STATUS.md`；新增 `.gitignore`
+- 決定：兩套配色可切換、更新先通知按下才下載、佇列可同時多任務。原因：mm10079 於 AIT-49 選定
+- 尚未實測：真實網站（ZAN-LIVE / SINGULAR LIVE / zaiko / Twitter Space）在佇列中下載與等待開播；多個任務同時需要瀏覽器（第二個使用設定檔副本，可能需要重新登入）；由已發布的舊版 GUI exe 實際更新到新版；高 DPI（150% 以上）版面
 
 已發布 v0.6.0（`feature/gui` 已以 PR #5 合併）。相較 v0.5.6：
 - 簡易 GUI（`streamdl_gui/`、`StreamDownloaderGUI.exe`）：設定檔「文件\StreamDownloader\config.json」、DPAPI 記住密碼、詢問對話框（`ask_handler`）、代碼解鎖回溯與外掛資料夾。使用者已以 GUI exe 實際下載測試
