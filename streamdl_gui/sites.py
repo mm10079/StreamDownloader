@@ -20,6 +20,11 @@ class Site:
     adapter: str = ""       # 支援頁的分組：宣告的適配器，否則自己的名稱
     pattern: str = ""       # valid_url_regex
     custom_match: bool = False      # 自己改寫了 match()：無法只靠正則判斷比對範圍
+    login_optional: bool = False    # 可登入但非必要
+
+    @property
+    def requires_login(self) -> bool:
+        return self.login and not self.login_optional
 
 
 @dataclass
@@ -31,7 +36,7 @@ class Group:
 
     @property
     def login(self) -> bool:
-        return any(s.login for s in self.items)
+        return any(s.requires_login for s in self.items)
 
     @property
     def section(self) -> str:
@@ -94,5 +99,6 @@ def load(plugin_dirs="") -> tuple[list[Site], dict[str, str]]:
             adapter=config.adapter,
             pattern=config.valid_url_regex or "",
             custom_match=type(extractor).match is not InfoExtractor.match,
+            login_optional=config.login_optional,
         ))
     return sites, {**errors, **LOAD_ERRORS}

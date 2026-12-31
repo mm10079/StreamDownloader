@@ -36,7 +36,8 @@ DEFAULT_LIMIT, MAX_LIMIT = 3, 10
 DEFAULT_TITLE = "media"
 
 EXTRACTOR_NAMES = {"direct": "串流網址", "browser": "瀏覽器捕捉", "zan-live": "ZAN-LIVE", "singular-live": "SINGULAR LIVE",
-                   "zaiko": "zaiko", "twitter-space": "Twitter Space"}
+                   "zaiko": "zaiko", "twitter-space": "Twitter Space",
+                   "twitcasting": "TwitCasting"}
 _DEFAULT_NAMED = re.compile(rf"{DEFAULT_TITLE}( \(\d+\))?")
 _URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 

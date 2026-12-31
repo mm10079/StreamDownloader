@@ -8,7 +8,7 @@
 ## 專案概要
 
 - HLS（m3u8）/ DASH（mpd）串流下載器：直播監控、斷點續傳、回溯較早片段、AES-128 / CENC 解密、ffmpeg 合併。
-- 網站適配器：ZAN-LIVE、SINGULAR LIVE、zaiko、Twitter（X）Space；沒有適配器時以「串流網址」（`direct`）或「瀏覽器捕捉」（`browser`）處理。
+- 網站適配器：ZAN-LIVE、SINGULAR LIVE、zaiko、Twitter（X）Space、TwitCasting（免費公開直播）；沒有適配器時以「串流網址」（`direct`）或「瀏覽器捕捉」（`browser`）處理。
 - 形式：CLI（`streamdl` / `python -m streamdl`）、Windows exe（內嵌 ffmpeg）、Python 套件（`streamdl.download()`）、GUI（`streamdl-gui` / `python -m streamdl_gui`，獨立套件 `streamdl_gui/`）。
 - Repo：`github.com/mm10079/StreamDownloader`（公開；私人功能不可 commit 進來）。`streamdl/__init__.py` 是唯一的版本來源，`setup.py` 會讀取。
 - 舊版專案（僅供參考，不再開發）：`M:\自製資料\開發中\專案進行中\m3u8下載器`。
@@ -63,7 +63,7 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 詳細設計見 `docs/架構設計.md`；使用說明見 `README.md`。
 
 ### 提取器比對順序
-1. 網站專用（priority 10）：`singular-live`、`twitter-space`、`zan-live`、`zaiko`
+1. 網站專用（priority 10）：`singular-live`、`twitter-space`、`zan-live`、`zaiko`、`twitcasting`
 2. `direct`（1000）：網址含 `.m3u8` / `.mpd` / 媒體副檔名
 3. `browser`（2000）：開瀏覽器，監聽頁面發出的 m3u8 / mpd 請求並詢問是否下載；進入支援的網站頁面時交給該網站的提取器
 
@@ -74,6 +74,7 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 - **SINGULAR LIVE**：只處理已購買票券（`/api/mypage/available-tickets`）；直播已結束改下載關聯存檔；日本 IP 限定時提示開 VPN；登入頁有 Cloudflare Turnstile，按鈕可點擊後才點（等待使用者的瀏覽器自然通過或手動勾選）；ULIZA 播放器參數只對已購票券讀取。附件（`--no-attachment` 時全部不建立，與 ZAN-LIVE 相同）：`event.json`（data-event）、`uliza_params.json`（進入直播間後讀取）、封面 / 海報 / 章節截圖 / seek preview、演出者圖片 `static/performer/{performers[].id}` → `images/performers/{名稱}`（網址無副檔名，下載後依檔頭補上）。
 - **Twitter Space**：片段位於 master playlist 的路徑下（以 media playlist 路徑解析會 HTTP 400），HLS 的替代路徑探測會同時嘗試兩者；資料夾 `{播出日期} - Twitter Space #{標題}`，日期取自 `EXT-X-PROGRAM-DATE-TIME`。
 - **zaiko**：Inertia.js 網站，活動資料在 `<script data-page="app">` 的 `props.event`；user / viewer 為 deferredProps，以 partial reload（`X-Inertia-Partial-Data: user,viewer`）在瀏覽器內讀取來判斷登入。登入頁 `{子網域}.zaiko.io/login` 有 Cloudflare 驗證：只在 `cf-turnstile-response` 有值（驗證自然通過或使用者勾選）後才送出。直播間網址為 `zaiko.io/event/{活動}/stream/{票券}/{場次}`（名稱取自活動資料 `event.name` / `streams[].name` 或票券資訊；讀不到時才改用直播間的 `<title>`（去掉「| ZAIKO LIVE」）與 `h1[data-testid=stream-title]`）：活動頁由 `streams[].ticket_ids` 組出，電子票券頁（`account/eticket/…`）由 `<eticket :ticket-details>` 找出（含開始時間）。直播間的 m3u8 由瀏覽器播放時以 CDP 擷取（不知道播放器 API）；網站不限制同一帳號同時觀看，多場次各開一個瀏覽器同時下載。直播間網址路徑第一段是 CloudFront 簽章 token，播放器會換新（tokengenerate），舊網址失效時由 `Session.renew_url` 向瀏覽器取得新網址。串流每 150 片段（約 5 分鐘）輪替 AES 金鑰，回溯前以片段開頭試解（`_decryptable`）。圖片網址沒有副檔名，下載後依檔頭補上（`utils/paths.sniff_extension`）。
+- **TwitCasting**：`streamserver.php` 回傳 `tc-hls`（high / medium / low 不一定齊全；未開播時可能仍帶上一場的網址，要先看 `movie.live`）。同層的 `hls/master.m3u8` 列出更高畫質，優先使用並以解析度排序（`extras["rank_by_resolution"]`，位元率不代表高低）。開播 / 重新連線的前幾段是 `init.-1.mp4` 佔位畫面，略過（`extras["skip_init"]`），否則合併後影像只剩佔位的幾秒。存檔、限定 / 付費直播、API 沒有可用的 HLS 時改走瀏覽器捕捉，並記在 `ExtractContext.declined` 避免監控又交回本適配器（無限循環）。登入為可選（有帳密才開瀏覽器，頁面有 reCAPTCHA，不繞過）。
 - **瀏覽器捕捉**：performance log 看不到跨網站 iframe 與 Web Worker 的請求，因此另以 CDP 自動附加所有目標監聽（`driver/browser/cdp_watch.py`）。
 - **當作套件使用時保持安靜**：import 不註冊 Rich；輸出走 contextvar `CURRENT_PUSHER` → CLI 的 RichPusher → logging（logger `streamdl`，掛 NullHandler）。API 預設不互動（`log.INTERACTIVE`）。前端可傳 `ask_handler`（`log.ASK_HANDLER`，收到 `log.AskRequest`），`log.ask` / `log.confirm` 改由它回答，GUI 以對話框實作。
 - **GUI 代碼解鎖**：回溯（`backfill`）與外掛資料夾（`plugins`）預設隱藏，進階設定「解鎖功能…」輸入代碼後才顯示；未解鎖時送出的值一律為預設（關 / 空白）。目的只是避免一般使用者隨手啟用，不是安全機制（CLI 參數仍可用、設定檔可改）。**代碼明文不可寫進 repo**（公開）：程式只存雜湊，測試以 monkeypatch 的測試代碼進行；新增代碼用 `unlock.code_hash()` 算出雜湊加入 `_CODES`。
@@ -81,7 +82,7 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 - **GUI 多任務**：每個任務一個執行緒與事件迴圈。行程內共用的東西要能並行：提取器清單載入（鎖）、瀏覽器啟動（鎖；固定設定檔被前一個任務占用時改用副本）、輸出路徑（`core/claims.py`：另一個下載正在寫同名輸出時該串流失敗）。新增模組層級的可變狀態時要考慮這點。
 - **ZIP 外掛**：匯入與管理時不可執行外掛程式碼；安裝的內容必須是使用者確認時檢查過的那一份（整包讀進記憶體）。載入清單在啟動時決定（`App.plugin_loaded`），之後的變更重開生效；安裝的外掛資料夾不寫進「外掛資料夾」設定。需解鎖 `plugins`。
 - **彈出視窗**：GUI 不用 `messagebox` / `simpledialog`（無法配色），用 `App._message` / `_ask_string`（阻塞呼叫端但事件迴圈照跑）；`_poll` 裡只能用 `_notice`。
-- **網站帳號範圍**：`Options.accounts` 非 None 時（GUI / API），`extractor._extractor.options_for` 只把該提取器的帳密交給網域相符的網址。新的需登入適配器要設 `need_auth`、`domains`、`display_name`、`url_types`。
+- **網站帳號範圍**：`Options.accounts` 非 None 時（GUI / API），`extractor._extractor.options_for` 只把該提取器的帳密交給網域相符的網址。新的需登入適配器要設 `need_auth`、`domains`、`display_name`、`url_types`。登入非必要的（TwitCasting）另設 `login_optional`：支援頁列在「不需登入」，帳號欄與帳密傳遞照舊。
 - **任務檔案**：pipeline 以 `state: files` 事件回報 `used`（續傳資料）與 `created`（開始前不存在的項目）。刪除只動 `created`；新增會寫檔的協定要一併回報。刪除 / 移動前必須先確認下載執行緒已結束（ffmpeg 子程序在中斷時會結束）。檔案的存在檢查與移動一律用 `utils.paths.path_exists` / `long_path`：長路徑支援預設關閉時，`Path.exists()` 會把超過 260 字元的檔案當成不存在（`tests/unit/test_long_path.py` 模擬）。
 - **畫質**：HLS / DASH 一律經 `protocol/quality.select_quality`（手動選擇記在 `backup/{標題}/quality.json`）。
 - **預覽播放**：HLS 協定以 `state: segments` 回報每個片段（排入時 pending、完成時 done / failed，只給本地檔名，不含金鑰內容），pipeline 回報 `stream` / `output`。不可依賴 `store.json`（每 20 段才寫一次）。清單只能往後追加：列到第一個未完成的片段為止。移動 / 刪除任務檔案前必須先 `App.stop_preview`（它會等播放器與請求結束）。本機服務不可記錄任何要求（網址有 token）。打包版啟動外部程式前要 `SetDllDirectoryW(None)`。

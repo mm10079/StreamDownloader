@@ -3,6 +3,7 @@ import os
 import hashlib
 from datetime import datetime
 import math
+import re
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -47,6 +48,7 @@ class HlsProtocol(StreamProtocol):
         self.audio_url: Optional[str] = None            # main：選定畫質的獨立音訊軌網址
         self.audio: Optional["HlsProtocol"] = None
         self._audio_result: Optional[StreamResult] = None
+        self._skipped: set[int] = set()                 # extras["skip_init"] 略過的媒體序號
 
     # ======================================================================
     # 主流程
@@ -139,6 +141,8 @@ class HlsProtocol(StreamProtocol):
         master = parser.parse_master(text, self.master_url)
         if not master.variants:
             raise StreamError("主播放清單沒有任何畫質")
+        if self.ctx.stream.extras.get("rank_by_resolution"):    # 提取器指定：位元率不代表畫質高低時
+            master.variants.sort(key=lambda v: (parser.pixels(v.resolution), v.bandwidth), reverse=True)
         index = await select_quality(self.ctx, [(v.resolution, v.bandwidth) for v in master.variants])
         variant = master.variants[index]
         audio = master.audio_for(variant)
@@ -275,7 +279,13 @@ class HlsProtocol(StreamProtocol):
     def _ingest(self, pl: parser.MediaPlaylist) -> int:
         self.store.data.target_duration = max(self.store.data.target_duration, pl.target_duration)
         added = 0
+        skip = self.ctx.stream.extras.get("skip_init")      # 提取器指定：使用這種 init 的是佔位片段
         for s in pl.segments:
+            if skip and s.map_uri and re.search(skip, s.map_uri):
+                if s.media_sequence not in self._skipped:
+                    self._skipped.add(s.media_sequence)
+                    added += 1          # 播放清單仍在前進，不算閒置
+                continue
             url = self._rebase(s)
             key = self._key_of(s, url)
             enc = None

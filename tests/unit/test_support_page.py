@@ -62,6 +62,26 @@ def test_sections_and_login_rule():
     assert next(g for g in groups if g.key == "c").origins == ["原生", "外掛"]
 
 
+def test_optional_login_is_listed_as_no_login(app):
+    """登入為可選（TwitCasting）：支援頁列在不需登入、帳號欄保留、帳密照樣傳給適配器"""
+    app.show_page("支援")
+    cards = {title: (section, tags) for title, section, tags, _ in app.support_cards}
+    assert cards["TwitCasting"] == (sites.NO_LOGIN, ["原生"])
+    assert cards["ZAN-LIVE"] == (sites.LOGIN, ["原生", "需要登入"])
+    app.show_page("設定")
+    assert {"twitcasting", "zan-live"} <= set(app.account_buttons)
+    url = "https://twitcasting.tv/someone"
+    options = options_for(Options(url=url, accounts={"twitcasting": {"account": "me", "password": "pw"}}),
+                          extractor_mod.find_extractor(url), url)
+    assert (options.account, options.password) == ("me", "pw")
+
+
+def test_only_twitcasting_has_optional_login():
+    found, _ = sites.load()
+    assert [s.name for s in found if s.login_optional] == ["twitcasting"]
+    assert all(s.requires_login == s.login for s in found if s.name != "twitcasting")
+
+
 def test_merges_only_by_declaration_or_same_name():
     groups = sites.group([site("zan-live", title="ZAN-LIVE"), site("zan-live-vr", True, title="ZAN-LIVE"),
                           site("zan-live", True), site("other", True, adapter="zan-live")])

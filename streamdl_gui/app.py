@@ -1485,7 +1485,7 @@ class App(tk.Tk):
                     row.pack(fill="x", padx=s.px(12), pady=(0, s.px(6)))
                     sub_tags = []
                     if len(entry_.items) > 1:       # 只有一個子功能時，標籤已經在標題列
-                        sub_tags = ["外掛" if site.plugin else "原生"] + ([sites.LOGIN] if site.login else [])
+                        sub_tags = ["外掛" if site.plugin else "原生"] + ([sites.LOGIN] if site.requires_login else [])
                         chips(row, sub_tags, "left")
                     detail = (f"{site.title}　" if len(entry_.items) > 1 else "") + "支援：" + site.url_types
                     body = tk.Frame(row, bg=c["panel"])
