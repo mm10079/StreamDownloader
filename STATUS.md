@@ -1,0 +1,48 @@
+# 專案狀態
+
+目前狀態、下一步與已知限制；規則與架構見 `AGENTS.md`。最後更新：2026-12-22。
+
+## 目前狀態（2026-12-22）
+
+- 測試：**230 passed**（2026-12-22，Python 3.12，已安裝 `setuptools`）
+- 未發布的變更：`CLAUDE.md` 拆成 `AGENTS.md` 與 `STATUS.md`；新增 `.gitignore`（程式未變動）
+
+已發布 v0.6.0（`feature/gui` 已以 PR #5 合併）。相較 v0.5.6：
+- 簡易 GUI（`streamdl_gui/`、`StreamDownloaderGUI.exe`）：設定檔「文件\StreamDownloader\config.json」、DPAPI 記住密碼、詢問對話框（`ask_handler`）、代碼解鎖回溯與外掛資料夾。使用者已以 GUI exe 實際下載測試
+- 執行記錄檔（`--log-file` 預設開、`--log-dir`）與敏感資訊遮蔽；`-v/--verbose`
+- `--keep-backup` / `--no-keep-backup`
+- 外掛資料夾只由 `--plugins` 指定
+- 進度列在中日文 cmd 長標題時換行堆疊的修正
+- SINGULAR LIVE 演出者圖片；附件 JSON 依 `--no-attachment` 建立
+- httpx 傳輸停滯偵測；程式圖示
+
+v0.5.6 相較 v0.5.5：
+- `--no-media`：各網站只下載活動資訊與圖片，不需購票、不進入直播間，結束後不保留瀏覽器（見 `AGENTS.md`「重要設計原則與踩過的坑」；測試 `test_no_media_*`）
+
+下一步（已討論、尚未實作）：**私人功能不進公開版**。結論是不要用密碼 / 隱藏參數上鎖（exe 與 wheel 都能還原原始碼），改為：
+1. ✅（v0.6.0）外部外掛資料夾只由參數指定：CLI `--plugins 資料夾1;資料夾2`、API `plugins=` 字串或清單（方便日後 GUI 傳入）。不讀環境變數、不自動搜尋任何位置，沒指定就不載入（測試因此不受本機外掛影響）。載入資料夾第一層名稱以 `streamdl_` 開頭的套件，沿用 `adapters/` 的掃描方式（`extractor.load_plugins`，測試 `test_plugins.py`）
+2. 私人功能放在另一個私人 repo，clone 到外掛資料夾；公開版打包內容不變
+3. 若私人功能不只是提取器，在主程式加 hook（例如下載完成後、合併前）
+4. 加測試確認公開版 exe / wheel 不含私人模組
+尚待使用者說明要保留的是哪一類功能。
+
+v0.5.5 相較 v0.5.4：
+- 修正：標題很長時（`backup/{標題}/decrypted` 超過 260 字元）合併靜默失敗、沒有輸出影片。原因是 Windows 無法以長路徑作為子程序工作目錄；`merge_playlist` 改以絕對路徑呼叫 ffmpeg，合併時的例外也會立即顯示（`tests/unit/test_merge_long_path.py`）
+- README：需要 VPN 的影片在重新開啟的瀏覽器中要再次開啟 VPN
+
+v0.5.4（實測下載 zaiko 直播成功）相較 v0.5.3：
+- 新增 zaiko 適配器（`extractor/adapters/zaiko/`）：活動頁 / 電子票券 / 直播間網址；自動登入等 Cloudflare 驗證自然通過；已開始的場次各開一個瀏覽器同時下載；活動資訊、票券資訊、封面與演出者圖片
+- 串流網址的簽章 token 失效時由 `Session.renew_url` 向瀏覽器取得新網址（HLS `_renew` / `_move_segments`）
+- 回溯前以片段開頭試解，跳過金鑰已輪替的片段（`_decryptable`、`decrypt.head_signature`）
+- 固定設定檔被上一次執行的 Chrome 占用時改用設定檔副本（`profile_in_use`），不再卡在新分頁
+- 沒有副檔名的附件下載後依檔頭補上（`sniff_extension`）
+- 打包前清除 `build/`：v0.5.1~0.5.3 的 wheel 誤含舊的 `build/lib/src/`
+
+## 已知限制 / 可能的後續工作
+
+- DASH 多 Period 只下載第一個（直播為目前的 Period）；字幕軌略過。
+- aria2 下載方式已實作但未實測。
+- 播放清單回傳 403 且網址疑似被 `&` 截斷時，可提示使用者加引號（尚未實作）。
+- HLS 的 master 階段可提早依 `EXT-X-SESSION-KEY` 回報 DRM（目前在 media playlist 階段判斷）。
+- Python 3.12 以上的全新環境缺少 `distutils`，`undetected-chromedriver` 無法匯入，瀏覽器功能會誤報「請安裝 streamdl[browser]」；暫時以 `pip install setuptools` 解決（尚未修正相依宣告與錯誤訊息）。
+- `docs/架構設計.md` 部分過時：HLS 獨立音軌已支援（文件仍寫只下載影像軌），且缺少 zaiko、GUI、執行記錄檔的說明。
