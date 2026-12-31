@@ -69,7 +69,8 @@ class AskRequest:
     prompt: str
     secret: bool = False                        # 密碼：輸入時不顯示
     default: str = ""
-    kind: Literal["text", "confirm"] = "text"   # confirm：回答 "y" / "n"
+    kind: Literal["text", "confirm", "choice"] = "text"   # confirm：回答 "y" / "n"
+    choices: tuple = ()                         # choice：回答選項的索引（字串）；回傳 None 表示取消
 
 
 # 設定後 ask() 改由此函式回答（回傳 None 視為使用預設值），不讀取終端機
@@ -162,3 +163,33 @@ async def confirm(prompt: str, default: bool = True) -> bool:
         hint = "[Y/n]" if default else "[y/N]"
         answer = await ask(f"{prompt} {hint} ", default=default_answer)
     return answer.lower().startswith("y")
+
+
+async def choose(prompt: str, choices, default: int = 0, stop=None) -> Optional[int]:
+    """從清單中選一項，回傳索引；使用者取消（或等待中按下停止）時回傳 None。非互動環境直接回傳 default"""
+    import asyncio
+    if not interactive():
+        return default
+    if (handler := ASK_HANDLER.get()) is not None:
+        request = AskRequest(prompt, default=str(default), kind="choice", choices=tuple(choices))
+        answer = asyncio.ensure_future(handler(request))
+        stop_task = asyncio.ensure_future(stop.wait()) if stop is not None else None
+        try:
+            await asyncio.wait({answer, *([stop_task] if stop_task else [])}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            if stop_task:
+                stop_task.cancel()
+            if not answer.done():
+                answer.cancel()
+        if not answer.done() or answer.cancelled() or answer.exception() is not None:
+            return None
+        text = answer.result()
+    else:
+        listing = "".join(f"\n  {i}. {label}" for i, label in enumerate(choices))
+        text = await ask(f"{prompt}{listing}\n輸入序號（直接 Enter 選 {default}，q 取消）：", default=str(default), stop=stop)
+    if stop is not None and stop.is_set():
+        return None
+    if text is None or not str(text).strip().isdigit():
+        return None if text is None or str(text).strip().lower() == "q" else default
+    index = int(str(text).strip())
+    return index if 0 <= index < len(choices) else default

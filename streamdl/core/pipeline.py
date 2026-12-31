@@ -15,6 +15,7 @@ from ..fetcher import FetchRequest, create_fetcher, fetch_with_retry
 from ..postprocess import merge_playlist
 from ..postprocess.cleanup import has_decrypted, remove_backup
 from ..protocol import StreamContext, StreamError, StreamResult, protocol_for
+from ..protocol.base import SelectionCancelled
 from ..session import SessionManager
 from ..utils import log, runlog
 from ..utils.paths import StreamPaths, sanitize_filename, sniff_extension
@@ -151,6 +152,9 @@ class Pipeline:
             result.streams = [t.result() for t in stream_tasks]
             if attach_task:
                 result.attachments = attach_task.result()
+        except* SelectionCancelled:
+            self.stop.set()         # 不保留瀏覽器
+            result.cancelled, result.error = True, "已取消選擇畫質"
         finally:
             claims.release(self)
         return result
@@ -171,6 +175,8 @@ class Pipeline:
                             fetcher=self.fetcher, output_dir=output_dir, stop=self.stop)
         try:
             result: StreamResult = await protocol_for(stream.kind)(ctx).run()
+        except SelectionCancelled:
+            raise
         except (StreamError, NotImplementedError) as e:
             outcome.error = str(e)
             await log.error(f"[{stream.title}] {e}")

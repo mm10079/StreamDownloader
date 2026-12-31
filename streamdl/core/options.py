@@ -31,6 +31,9 @@ class Options(BaseModel):
     per_host: int = Field(default=6, description="單一主機同時下載數")
     retries: int = Field(default=5, description="每個片段的重試次數")
     quality: int = Field(default=0, description="畫質序號，0 為最高，數字越大畫質越低（HLS / DASH 影像軌）")
+    quality_mode: Literal["index", "highest", "lowest", "ask"] = Field(
+        default="index", description="畫質選擇方式：index 依 --quality 的序號、highest 最高、lowest 最低、ask 讀到清單時詢問"
+                                     "（無法詢問時改依 --quality）")
     backfill: bool = Field(default=False, description="嘗試回溯播放清單以外的較早片段")
     backfill_distance: int = Field(default=10000, description="連續序號時往回搜尋的最大距離")
     decrypt: bool = Field(default=False, description="下載中同步解密片段")

@@ -12,6 +12,7 @@ from ...fetcher import FetchRequest, fetch_with_retry, request_text
 from ...utils import log
 from ...utils.paths import StreamPaths, url_basename
 from ..base import StreamContext, StreamError, StreamProtocol, StreamResult
+from ..quality import select_quality
 from . import parser
 from ...postprocess.cenc import init_kids, pick_cenc_key
 from .decrypt import check_aes128, decrypt_aes128, head_signature, resolve_iv
@@ -136,7 +137,8 @@ class HlsProtocol(StreamProtocol):
         master = parser.parse_master(text, self.master_url)
         if not master.variants:
             raise StreamError("主播放清單沒有任何畫質")
-        variant = master.variants[min(self.ctx.stream.quality, len(master.variants) - 1)]
+        index = await select_quality(self.ctx, [(v.resolution, v.bandwidth) for v in master.variants])
+        variant = master.variants[index]
         audio = master.audio_for(variant)
         if self.track == "audio":
             if audio is None:

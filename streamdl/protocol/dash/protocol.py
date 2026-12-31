@@ -26,6 +26,7 @@ from ...postprocess.progress import run_in_thread
 from ...utils import log
 from ...utils.paths import StreamPaths, url_basename
 from ..base import StreamContext, StreamError, StreamProtocol, StreamResult
+from ..quality import select_quality
 from .parser import Manifest, MpdError, Representation, parse_mpd
 
 SAVE_EVERY = 20
@@ -262,7 +263,9 @@ class DashProtocol(StreamProtocol):
         videos, audios = manifest.by_type("video"), manifest.by_type("audio")
         chosen: list[tuple[str, Representation]] = []
         if videos:
-            chosen.append(("video", videos[min(self.ctx.stream.quality, len(videos) - 1)]))
+            index = await select_quality(self.ctx, [
+                (f"{r.height}p" if r.height else "", r.bandwidth) for r in videos])
+            chosen.append(("video", videos[index]))
         if audios:
             chosen.append(("audio", audios[0]))
         if not chosen:
