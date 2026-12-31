@@ -1493,7 +1493,10 @@ class App(tk.Tk):
                     wrapping(small(body, detail), fill="x")
                     if note:
                         wrapping(small(body, note, "stop" if "不" in note else "done"), fill="x")
-                    lines.append((detail, sub_tags, note))
+                    limits = [f"限制：{value}" for value in site.limitations]
+                    for value in limits:
+                        wrapping(small(body, value, "wait"), fill="x")
+                    lines.append((detail, sub_tags, note, limits))
                 self.support_cards.append((entry_.title, section, tags, lines))
         if errors:
             heading("載入失敗")
@@ -1502,7 +1505,7 @@ class App(tk.Tk):
                 row = tk.Frame(box, bg=c["panel"])
                 row.pack(fill="x", padx=s.px(12), pady=(0, s.px(6)))
                 wrapping(small(row, reason or name), fill="x")
-                self.support_cards.append((name, "載入失敗", [], [(reason or name, [], "")]))
+                self.support_cards.append((name, "載入失敗", [], [(reason or name, [], "", [])]))
 
         def bind_wheel(widget) -> None:
             widget.bind("<MouseWheel>", wheel)

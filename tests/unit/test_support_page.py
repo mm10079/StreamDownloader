@@ -82,6 +82,24 @@ def test_only_twitcasting_has_optional_login():
     assert all(s.requires_login == s.login for s in found if s.name != "twitcasting")
 
 
+def test_limitations_are_shown_only_where_declared(app):
+    app.show_page("支援")
+    limits = {title: [v for line in lines for v in line[3]] for title, _, _, lines in app.support_cards}
+    shown = limits.pop("TwitCasting")
+    assert len(shown) == 2 and "免費公開直播" in shown[0] and "解析度" in shown[1]
+    assert not any(limits.values())
+
+
+def test_plugin_limitations(app, plugins):
+    app.vars["plugins"].set(plugins("streamdl_limited", name="limited", display_name="有限制", limitations=["僅供測試"],
+                                    valid_url_regex="^https://limited[.]test/"))
+    plugins("streamdl_plain", name="plain", display_name="沒限制", valid_url_regex="^https://plain[.]test/")
+    app._plugin_dirs = lambda: [app.vars["plugins"].get()]
+    app.show_page("支援")
+    cards = {title: lines for title, _, _, lines in app.support_cards}
+    assert cards["有限制"][0][3] == ["限制：僅供測試"] and cards["沒限制"][0][3] == []
+
+
 def test_merges_only_by_declaration_or_same_name():
     groups = sites.group([site("zan-live", title="ZAN-LIVE"), site("zan-live-vr", True, title="ZAN-LIVE"),
                           site("zan-live", True), site("other", True, adapter="zan-live")])

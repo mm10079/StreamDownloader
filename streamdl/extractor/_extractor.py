@@ -37,6 +37,7 @@ class ExtractorConfig(BaseModel):
     # 前端顯示與帳密範圍（外掛可省略，省略時以 name / description 顯示）
     display_name: str = ""
     url_types: List[str] = []               # 支援的網址類型（給使用者看的說明）
+    limitations: List[str] = []             # 選填：已知限制（給使用者看的句子），支援頁逐條顯示
     domains: List[str] = []                 # 帳密只交給這些網域（含子網域）的網址
     # 支援頁上併入哪個適配器（填它的 name）；省略時只和同名的合併。只影響顯示，帳密仍以自己的 name 區分
     adapter: str = ""
