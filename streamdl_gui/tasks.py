@@ -19,12 +19,14 @@ from streamdl.utils.paths import StreamPaths
 QUEUED, PREPARING, WAITING, DOWNLOADING, LIVE = "queued", "preparing", "waiting", "downloading", "live"
 DECRYPTING, MERGING, STOPPING, BROWSER = "decrypting", "merging", "stopping", "browser"
 STOPPED, FAILED, DONE = "stopped", "failed", "done"
+CHOOSING = "choosing"
 
 # 狀態 → (顯示名稱, 配色)
 STATES = {
     QUEUED: ("排隊中", "queue"), PREPARING: ("準備中", "queue"), WAITING: ("等待開播", "wait"),
     DOWNLOADING: ("下載中", "run"), LIVE: ("直播中", "live"), DECRYPTING: ("解密中", "dec"),
     MERGING: ("合併中", "mrg"), STOPPING: ("停止中", "stop"), BROWSER: ("瀏覽器開啟中", "done"),
+    CHOOSING: ("等待選擇畫質", "wait"),
     STOPPED: ("已停止", "stop"), FAILED: ("未完成", "err"), DONE: ("完成", "done"),
 }
 FINISHED = (STOPPED, FAILED, DONE)
@@ -63,6 +65,15 @@ class Task:
     progress: dict[int, dict] = field(default_factory=dict)
     linger_future: Any = None       # 下載結束後等待使用者關閉瀏覽器
     lingering: bool = False
+    choosing: int = 0               # 正在等待選擇畫質的串流數
+    # 檔案位置（移動 / 刪除任務用）；續傳時沿用
+    base: Optional[Path] = None     # 輸出資料夾（以下路徑都在它裡面）
+    used: set = field(default_factory=set)          # 續傳資料
+    created: set = field(default_factory=set)       # 確定由這個任務產生的項目
+    created_dirs: set = field(default_factory=set)  # 下載時建立的上層資料夾
+    pending_move: Optional[Path] = None             # 下載結束後移到這裡
+    pending_delete: Optional[bool] = None           # 停止後移除任務；True：連同檔案
+    busy_files: bool = False        # 正在移動 / 刪除檔案
 
     @property
     def file_title(self) -> str:
@@ -82,11 +93,21 @@ class Task:
     def running(self) -> bool:
         return self.runner is not None
 
+    @property
+    def locked(self) -> bool:
+        """正在移動或刪除：不可重試、移除或啟動"""
+        return self.busy_files or self.pending_delete is not None
+
+    @property
+    def writing(self) -> bool:
+        """下載中（檔案可能正在寫入）；只剩瀏覽器開著時不算"""
+        return self.running and not self.lingering
+
     def reset(self) -> None:
         self.state, self.message, self.stop_level = QUEUED, "", 0
         self.progress.clear()
         self.events = queue.Queue()
-        self.linger_future, self.lingering = None, False
+        self.linger_future, self.lingering, self.choosing = None, False, 0
 
     # ---------------- 事件 ----------------
     def handle_event(self, event: dict[str, Any]) -> None:
@@ -98,11 +119,24 @@ class Task:
                 self._set(WAITING)
             elif state == "downloading" and self.state == PREPARING:
                 self._set(DOWNLOADING)
+            elif state == "files":
+                self.used.update(event.get("used") or [])
+                self.created.update(event.get("created") or [])
+                self.created_dirs.update(event.get("dirs") or [])
+            elif state == "choosing":
+                self.choosing += 1
+                self._set(CHOOSING)
+            elif state == "chosen":
+                self.choosing = max(self.choosing - 1, 0)
+                if not self.choosing and self.state == CHOOSING:
+                    self._set(PREPARING)
             elif state == "lingering":
                 self.lingering = True
                 self._set(BROWSER)
         elif event["type"] == "progress":
             self.progress[event["id"]] = event
+            if self.choosing:       # 另一個串流仍在等待選擇：狀態保持提示
+                return
             stages = {e.get("stage") for e in self._active_items()}
             for stage, state in (("live", LIVE), ("download", DOWNLOADING), ("decrypt", DECRYPTING),
                                  ("concat", MERGING), ("merge", MERGING)):
@@ -119,9 +153,12 @@ class Task:
 
     def finish(self, kind: str, payload: Any = None) -> None:
         """背景執行緒結束：kind 為 done（payload 是 DownloadResult）/ cancelled / failed"""
-        self.runner, self.linger_future, self.lingering = None, None, False
+        self.runner, self.linger_future, self.lingering, self.choosing = None, None, False, 0
         if kind == "done":
             self.output_dir = payload.output_dir or self.output_dir
+            if getattr(payload, "cancelled", False):
+                self.state, self.message = STOPPED, payload.error or "已取消"
+                return
             if payload.ok:
                 self.state, self.message = DONE, ""
                 return
@@ -161,6 +198,12 @@ class Task:
         return ratio, f"片段 {done:,.0f} / {total:,.0f}{percent}"
 
     def detail(self) -> str:
+        if self.pending_delete is not None:
+            return "停止中，完成後移除" + ("並刪除檔案" if self.pending_delete else "任務")
+        if self.busy_files:
+            return "正在移動檔案…"
+        if self.pending_move is not None:
+            return f"結束後移到 {self.pending_move}"
         if self.message:
             return self.message
         if self.state == QUEUED:
@@ -189,6 +232,10 @@ def _size(n: float) -> str:
             return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
         n /= 1024
     return f"{n:.1f}GB"
+
+
+def _base(output) -> Path:
+    return Path(os.path.abspath(output or "downloads"))
 
 
 # ---------------- 同名輸出 ----------------
@@ -234,7 +281,7 @@ class TaskQueue:
         return [t for t in self.tasks if t.running and not t.lingering]
 
     def busy(self) -> bool:
-        return any(t.running or t.state == QUEUED for t in self.tasks)
+        return any(t.running or t.locked or t.state == QUEUED for t in self.tasks)
 
     def unique_title(self, url: str, title: str, output: str) -> str:
         """直接網址的預設標題都是 media：不同來源不可寫進同一個備份資料夾"""
@@ -253,14 +300,17 @@ class TaskQueue:
 
     def add(self, url: str, overrides: Optional[dict] = None) -> Task:
         url = url.strip()
-        if url and any(t.url == url and t.state not in FINISHED for t in self.tasks):
+        if url and any(t.url == url and (t.state not in FINISHED or t.locked) for t in self.tasks):
             raise DuplicateTask("這個網址已經在佇列中")
         overrides = dict(overrides or {})
         overrides["title"] = self.unique_title(url, overrides.get("title") or DEFAULT_TITLE,
                                                str(overrides.get("output") or ""))
-        if url:      # 同一網址的舊紀錄（已停止、失敗、完成）由新任務取代
-            self.tasks = [t for t in self.tasks if t.url != url]
         task = Task(next(self._ids), url, overrides)
+        if url:      # 同一網址的舊紀錄（已停止、失敗、完成）由新任務取代
+            for old in self.tasks:
+                if old.url == url and old.base == _base(overrides.get("output")):
+                    task.used, task.created, task.created_dirs = old.used, old.created, old.created_dirs
+            self.tasks = [t for t in self.tasks if t.url != url]
         self.tasks.append(task)
         self.schedule()
         return task
@@ -269,7 +319,7 @@ class TaskQueue:
         for task in self.tasks:
             if len(self.active()) >= self.limit:
                 return
-            if task.state != QUEUED or task.running:
+            if task.state != QUEUED or task.running or task.locked:
                 continue
             task.state = PREPARING
             try:
@@ -294,17 +344,17 @@ class TaskQueue:
 
     def retry(self, task: Task) -> None:
         """續傳 / 重試：沿用同一個網址、標題與輸出資料夾"""
-        if task.running or task.state not in FINISHED:
+        if task.running or task.locked or task.state not in FINISHED:
             return
         task.reset()
         self.schedule()
 
     def remove(self, task: Task) -> None:
-        if not task.running and task in self.tasks:
+        if not task.running and not task.busy_files and task in self.tasks:
             self.tasks.remove(task)
 
     def clear_done(self) -> None:
-        self.tasks = [t for t in self.tasks if t.state != DONE]
+        self.tasks = [t for t in self.tasks if t.state != DONE or t.locked or t.running]
 
     def poll(self, on_event: Callable[[Task, tuple], None]) -> bool:
         """取出所有任務的事件；回傳畫面是否需要更新。之後依名額啟動排隊中的任務"""

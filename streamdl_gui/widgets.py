@@ -247,9 +247,22 @@ class Segmented(_Bound):
         self.style, self.command, self.buttons = style, command, {}
         for value, text in choices:
             button = Button(self, style, text, lambda v=value: self.choose(v))
-            button.pack(side="left")
             self.buttons[value] = button
+        self.columns = 0
+        self.arrange(len(self.buttons))
         self.redraw()
+
+    def arrange(self, columns: int) -> None:
+        if columns == self.columns:
+            return
+        self.columns = columns
+        for i, button in enumerate(self.buttons.values()):
+            button.grid(row=i // columns, column=i % columns, sticky="ew")
+
+    def fit(self, width: int) -> None:
+        """寬度放不下一排時改成兩欄"""
+        need = sum(button.winfo_reqwidth() for button in self.buttons.values())
+        self.arrange(len(self.buttons) if need <= width else 2)
 
     def choose(self, value: str) -> None:
         if value == self.variable.get():
@@ -348,9 +361,11 @@ class QueueList(tk.Frame):
     """下載佇列：整列依進度填色，左側色條與文字同時標示狀態"""
 
     def __init__(self, parent, style: Style, on_action: Callable[[int, str], None],
-                 on_select: Callable[[Optional[int]], None], empty_text: str):
+                 on_select: Callable[[Optional[int]], None], empty_text: str,
+                 on_menu: Optional[Callable[[int, int, int], None]] = None):
         super().__init__(parent, bg=style.c["bg"])
         self.style, self.on_action, self.on_select, self.empty_text = style, on_action, on_select, empty_text
+        self.on_menu = on_menu
         self.rows: list[Row] = []
         self.selected: Optional[int] = None
         self.canvas = tk.Canvas(self, bg=style.c["bg"], highlightthickness=0, width=1, height=1,
@@ -363,6 +378,7 @@ class QueueList(tk.Frame):
         self.canvas.bind("<Button-1>", self._click)
         self.canvas.bind("<Motion>", self._motion)
         self.canvas.bind("<MouseWheel>", self._wheel)
+        self.canvas.bind("<Button-3>", self._menu)
         self.hits: list[tuple[int, int, int, int, int, str]] = []       # x1, y1, x2, y2, key, action
         self.tips: list[tuple[int, int, int, int, str]] = []
 
@@ -452,8 +468,17 @@ class QueueList(tk.Frame):
         if hit:
             self.on_action(*hit)
             return
-        index = int(self.canvas.canvasy(event.y) // self.style.px(62))
-        self.on_select(self.rows[index].key if 0 <= index < len(self.rows) else None)
+        self.on_select(self._row_at(event.y))
+
+    def _row_at(self, y: int) -> Optional[int]:
+        index = int(self.canvas.canvasy(y) // self.style.px(62))
+        return self.rows[index].key if 0 <= index < len(self.rows) else None
+
+    def _menu(self, event) -> None:
+        key = self._row_at(event.y)
+        if key is not None and self.on_menu:
+            self.tooltip.hide()
+            self.on_menu(key, event.x_root, event.y_root)
 
     def _motion(self, event) -> None:
         self.canvas.configure(cursor="hand2" if self._hit(event) else "")
@@ -466,3 +491,48 @@ class QueueList(tk.Frame):
     def _wheel(self, event) -> None:
         if self.scrollbar.winfo_manager():
             self.canvas.yview_scroll(-int(event.delta / 40), "units")
+
+
+class PopupMenu(tk.Toplevel):
+    """跟著配色的右鍵選單（tk.Menu 在 Windows 上大部分顏色改不了）。items：[(文字, 是否可用, 動作)]"""
+
+    def __init__(self, parent, style: Style, items: Sequence[tuple[str, bool, Callable[[], None]]], x: int, y: int):
+        c = style.c
+        super().__init__(parent, bg=c["line"])
+        self.withdraw()
+        self.wm_overrideredirect(True)
+        self.items = list(items)
+        body = tk.Frame(self, bg=c["panel"])
+        body.pack(padx=1, pady=1)
+        for text, enabled, command in self.items:
+            label = tk.Label(body, text=text, font=style.fonts["body"], anchor="w", padx=style.px(18),
+                             pady=style.px(5), bg=c["panel"], fg=c["text" if enabled else "dim"],
+                             cursor="hand2" if enabled else "")
+            label.pack(fill="x")
+            if enabled:
+                label.bind("<Enter>", lambda _e, w=label: w.configure(bg=c["accent"], fg=c["on_accent"]))
+                label.bind("<Leave>", lambda _e, w=label: w.configure(bg=c["panel"], fg=c["text"]))
+                label.bind("<ButtonRelease-1>", lambda _e, f=command: self.choose(f))
+        self.update_idletasks()
+        x = min(x, self.winfo_screenwidth() - self.winfo_reqwidth())
+        y = min(y, self.winfo_screenheight() - self.winfo_reqheight())
+        self.geometry(f"+{x}+{y}")
+        self.deiconify()
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.bind("<FocusOut>", lambda _e: self.destroy())
+        self.bind("<ButtonPress>", self._outside)
+        self.after(10, self._capture)
+
+    def _capture(self) -> None:
+        if self.winfo_exists() and self.winfo_viewable():
+            self.grab_set()         # 點選單以外的地方時收起
+            self.focus_force()
+
+    def _outside(self, event) -> None:
+        x, y = event.x_root - self.winfo_rootx(), event.y_root - self.winfo_rooty()
+        if not (0 <= x < self.winfo_width() and 0 <= y < self.winfo_height()):
+            self.destroy()
+
+    def choose(self, command: Callable[[], None]) -> None:
+        self.destroy()
+        command()

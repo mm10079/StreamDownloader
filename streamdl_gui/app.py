@@ -23,9 +23,10 @@ from streamdl.utils import runlog
 from streamdl.utils.log import AskRequest
 from streamdl.utils.paths import default_log_dir
 
-from . import config, secret, tasks, theme, unlock, update
+from . import config, files, secret, sites, tasks, theme, unlock, update
 from .runner import DownloadRunner
-from .widgets import Button, Check, Link, QueueList, Row, Segmented, Style, Stepper, TabBar, Tooltip, entry
+from .widgets import (Button, Check, Link, PopupMenu, QueueList, Row, Scrollbar, Segmented, Style, Stepper, TabBar,
+                      entry)
 
 ICON_PATH = Path(__file__).with_name("assets") / "icon.ico"
 
@@ -239,7 +240,7 @@ class App(tk.Tk):
             self.log.tag_configure(tag, foreground=c[color])
         self.log.pack(fill="x")
 
-        self.list = QueueList(page, s, self._on_action, self._select, EMPTY_TEXT)
+        self.list = QueueList(page, s, self._on_action, self._select, EMPTY_TEXT, self._open_menu)
         self.list.pack(fill="both", expand=True, padx=s.px(16), pady=(0, s.px(8)))
         self._render_log()
         self._refresh_queue()
@@ -684,6 +685,7 @@ class App(tk.Tk):
         output = Path(options.get("output") or "downloads")
         output.mkdir(parents=True, exist_ok=True)
         task.output_dir = output
+        task.base = Path(os.path.abspath(output))
         runner = DownloadRunner(task.url, options, task.events)
         runner.start()
         return runner
@@ -733,7 +735,9 @@ class App(tk.Tk):
     def _row(self, task: tasks.Task) -> Row:
         label, color = tasks.STATES[task.state]
         ratio, progress = task.summary()
-        if task.state == tasks.QUEUED:
+        if task.locked:
+            actions = []
+        elif task.state == tasks.QUEUED:
             actions = [("remove", "移除")]
         elif task.state == tasks.BROWSER:
             actions = [("close", "關瀏覽器")]
@@ -773,10 +777,170 @@ class App(tk.Tk):
             if self.selected == task_id:
                 self._select(None)
         elif action == "open":
-            _open_path(Path(task.output_dir or "downloads"))
+            _open_path(self._folder(task))
         elif action == "close" and task.linger_future is not None:
             if not task.linger_future.done():
                 task.linger_future.set_result("")
+        self._refresh_queue()
+
+    # ---------------- 右鍵選單：開啟資料夾 / 移動 / 刪除 ----------------
+    def _base(self, task: tasks.Task) -> Path:
+        return task.base or Path(os.path.abspath(task.overrides.get("output") or "downloads"))
+
+    def _folder(self, task: tasks.Task) -> Path:
+        return Path(task.output_dir or self._base(task))
+
+    def _open_menu(self, task_id: int, x: int, y: int) -> None:
+        task = self.queue.get(task_id)
+        if task is None:
+            return
+        if self.menu is not None and self.menu.winfo_exists():
+            self.menu.destroy()
+        self._select(task_id)
+        self.menu = PopupMenu(self, self.style, [
+            ("開啟資料夾", self._folder(task).is_dir(), lambda: _open_path(self._folder(task))),
+            ("移動路徑…", not task.locked, lambda: self.move_task(task)),
+            ("刪除任務…", not task.locked, lambda: self.delete_task(task)),
+        ], x, y)
+
+    def _owned(self, task: tasks.Task) -> list[Path]:
+        base = self._base(task)
+        return files.top_level(p for p in task.created if files.within(p, base))
+
+    def delete_task(self, task: tasks.Task) -> None:
+        owned = self._owned(task)
+        others = [p for p in files.top_level(task.used) if p not in owned and not any(o in p.parents for o in owned)]
+        text = f"刪除任務「{task.name[:40]}」"
+        if task.writing:
+            text += "\n任務仍在下載，會先停止並關閉它的瀏覽器。"
+        lines = []
+        if owned:
+            lines += ["連同檔案刪除：以下項目移到資源回收筒", *map(str, owned)]
+            if task.writing:
+                lines.append("（停止前由這個任務新產生的檔案也會一併移除）")
+        else:
+            lines.append("沒有由這個任務產生的檔案")
+        if others:
+            lines += ["", "以下不是這個任務建立的，不會刪除：", *map(str, others)]
+        choice = self._message("刪除任務", text, [
+            ("只移除任務", "keep", True), ("連同檔案刪除", "files", bool(owned) or task.writing), ("取消", None, True)],
+            lines=lines)
+        if choice is None or task not in self.queue.tasks or task.locked:
+            return
+        task.pending_delete, task.pending_move = choice == "files", None
+        if task.running:
+            task.stop_level, task.state = 2, tasks.STOPPING
+            task.runner.soft_stop()         # 先設定停止旗標（不保留瀏覽器），再中斷
+            task.runner.force_stop()
+        else:
+            self._finish_delete(task)
+        self._refresh_queue()
+
+    def _forget(self, task: tasks.Task) -> None:
+        self.queue.remove(task)
+        if self.selected == task.id:
+            self._select(None)
+
+    def _finish_delete(self, task: tasks.Task) -> None:
+        with_files, task.pending_delete = task.pending_delete, None
+        if not with_files:
+            self._forget(task)
+            return
+        task.busy_files = True
+        paths, dirs, events = self._owned(task), list(task.created_dirs), self.ui_events
+
+        def work() -> None:
+            try:
+                files.recycle(paths)
+                files.prune(dirs)
+                events.put(("deleted", task.id, ""))
+            except Exception as e:
+                events.put(("deleted", task.id, str(e)))
+
+        threading.Thread(target=work).start()
+
+    def move_task(self, task: tasks.Task) -> None:
+        chosen = self._system_dialog(filedialog.askdirectory, parent=self, title="選擇新的輸出資料夾",
+                                     initialdir=str(self._base(task)))
+        if not chosen or task not in self.queue.tasks or task.locked:
+            return
+        destination = Path(os.path.abspath(chosen))
+        if destination == self._base(task):
+            task.pending_move = None
+        elif task.writing:
+            task.pending_move = destination
+            self._append_log(f"下載結束後移到 {destination}（下載中移動可能漏掉直播片段）", "warning", task.id)
+        else:
+            self._do_move(task, destination)
+        self._refresh_queue()
+
+    def _do_move(self, task: tasks.Task, destination: Path) -> None:
+        task.pending_move = None
+        source = self._base(task)
+        title = task.overrides.get("title", tasks.DEFAULT_TITLE).casefold()
+        try:
+            if any(t is not task and t.overrides.get("title", tasks.DEFAULT_TITLE).casefold() == title
+                   and self._base(t) == destination for t in self.queue.tasks):
+                raise files.FileError(f"佇列中另一個任務使用相同的標題與資料夾：{destination}")
+            pairs = files.plan_move(task.used | task.created, source, destination)
+        except (files.FileError, OSError) as e:
+            self._move_failed(task, str(e))
+            return
+        if not pairs:
+            self._relocate(task, destination, pairs)
+            return
+        task.busy_files = True
+        dirs, events = list(task.created_dirs), self.ui_events
+
+        def work() -> None:
+            try:
+                files.move(pairs)
+                files.prune(dirs)
+                events.put(("moved", task.id, "", destination, pairs))
+            except Exception as e:
+                events.put(("moved", task.id, str(e), destination, pairs))
+
+        threading.Thread(target=work).start()
+
+    def _move_failed(self, task: tasks.Task, reason: str) -> None:
+        self._append_log(f"移動失敗：{reason}", "error", task.id)
+        self._notice("移動路徑", reason, link=False)
+
+    def _relocate(self, task: tasks.Task, destination: Path, pairs) -> None:
+        source = self._base(task)
+
+        def moved(path) -> Path:
+            path = Path(os.path.abspath(path))
+            return destination / path.relative_to(source) if files.within(path, source) else path
+
+        task.used = {str(moved(p)) for p in task.used}
+        task.created = {str(moved(p)) for p in task.created}
+        task.created_dirs = {str(moved(p)) for p in task.created_dirs}
+        if task.output_dir:
+            folder = Path(os.path.abspath(task.output_dir))
+            task.output_dir = destination if folder == source else moved(folder)
+        task.base = destination
+        task.overrides["output"] = str(destination)
+        self._append_log(f"已移到 {destination}" if pairs else f"輸出資料夾改為 {destination}", "success", task.id)
+
+    def _on_file_event(self, item: tuple) -> None:
+        kind, task_id, error = item[:3]
+        task = self.queue.get(task_id)
+        if task is None:
+            return
+        task.busy_files = False
+        if kind == "deleted":
+            if error:
+                self._append_log(f"刪除失敗，任務保留：{error}", "error", task.id)
+                self._notice("刪除任務", error, link=False)
+            else:
+                self._append_log(f"已刪除「{task.name[:40]}」，檔案在資源回收筒", "success")
+                self._forget(task)
+        elif error:
+            self._move_failed(task, error)
+        else:
+            self._relocate(task, item[3], item[4])
+        self.queue.schedule()
         self._refresh_queue()
 
     def _clear_done(self) -> None:
@@ -839,7 +1003,11 @@ class App(tk.Tk):
                 self._refresh_queue()
             self._next_ask()
             while not self.ui_events.empty():
-                self._on_update_event(self.ui_events.get_nowait())
+                item = self.ui_events.get_nowait()
+                if item[0] in ("deleted", "moved"):
+                    self._on_file_event(item)
+                else:
+                    self._on_update_event(item)
             self._apply_update_when_idle()
         finally:
             if self.winfo_exists():
@@ -847,6 +1015,7 @@ class App(tk.Tk):
 
     def _on_task_item(self, task: tasks.Task, item: tuple) -> None:
         kind = item[0]
+        self._apply_pending(task, kind)
         if kind == "event":
             self._handle_event(item[1], task)
         elif kind == "ask":
@@ -863,6 +1032,15 @@ class App(tk.Tk):
             self._append_log(f"發生未預期的錯誤：{item[1]}", "error", task.id)
             if runlog.LAST_PATH:
                 self._append_log(f"詳細記錄資料夾：{runlog.LAST_PATH.parent}（回報問題時請附上）", "warning", task.id)
+
+    def _apply_pending(self, task: tasks.Task, kind: str) -> None:
+        """下載結束（或只剩瀏覽器開著）時，執行等待中的刪除 / 移動"""
+        ended = kind in ("done", "cancelled", "failed")
+        if task.pending_delete is not None:
+            if ended:
+                self._finish_delete(task)
+        elif task.pending_move is not None and (ended or task.lingering) and not task.busy_files:
+            self._do_move(task, task.pending_move)
 
     def _handle_event(self, event: dict[str, Any], task: Optional[tasks.Task] = None) -> None:
         task_id = task.id if task else None
