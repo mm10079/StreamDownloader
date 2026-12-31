@@ -62,10 +62,10 @@ def fake_recycle(monkeypatch, fail=False):
 def test_menu_disables_what_does_not_apply(app):
     task = app.add_download("http://h/a.m3u8")
     app._open_menu(task.id, 10, 10)
-    assert [label for label, _, _ in app.menu.items] == ["開啟資料夾", "移動路徑…", "刪除任務…"]
+    assert [label for label, _, _ in app.menu.items] == ["開啟資料夾", "預覽播放（尚未開始下載）", "移動路徑…", "刪除任務…"]
     task.busy_files = True
     app._open_menu(task.id, 10, 10)
-    assert [enabled for _, enabled, _ in app.menu.items[1:]] == [False, False]
+    assert [enabled for _, enabled, _ in app.menu.items[1:]] == [False, False, False]
     app.menu.destroy()
 
 

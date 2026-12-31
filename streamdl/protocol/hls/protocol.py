@@ -1,4 +1,5 @@
 import asyncio
+import os
 import hashlib
 from datetime import datetime
 import math
@@ -65,6 +66,7 @@ class HlsProtocol(StreamProtocol):
 
         self._progress = await log.Progress.create(self.paths.title, total=len(self.store),
                                                    stage="live" if playlist.is_live else "download")
+        await self._report(self.store.ordered())    # 含上次已下載完成的片段（不會再排入下載）
         try:
             async with asyncio.TaskGroup() as tg:
                 self._tg = tg
@@ -429,6 +431,7 @@ class HlsProtocol(StreamProtocol):
     async def _download(self, seg: Segment) -> None:
         opts = self.ctx.options
         dest = self.paths.fragments / seg.filename
+        await self._report([seg])       # 依排入順序回報：前端才知道中間還有未完成的片段
         try:
             if seg.init_url:
                 seg.init = await self._ensure_aux(seg.init_url, "init", Path(url_basename(seg.init_url)).suffix or ".mp4")
@@ -461,7 +464,25 @@ class HlsProtocol(StreamProtocol):
             if self._since_save >= SAVE_EVERY:
                 self._since_save = 0
                 self.store.save()
+            if seg.status in (SegStatus.DONE, SegStatus.FAILED):
+                await self._report([seg])
             await self._update_progress()
+
+    async def _report(self, segments) -> None:
+        """回報片段狀態給前端（預覽播放用）；只有檔名與狀態，金鑰只給本地檔名"""
+        items = []
+        for seg in segments:
+            key = seg.encryption if seg.encryption and seg.encryption.method != "NONE" else None
+            items.append({
+                "key": seg.key, "status": seg.status.value, "file": seg.filename, "init": seg.init or "",
+                "duration": seg.duration or self.store.data.target_duration, "discontinuity": seg.discontinuity,
+                "method": key.method if key else "", "key_file": key.local if key else "",
+                "iv": (key.iv or "") if key else "",
+            })
+        if items:
+            await log.state("segments", title=self.paths.title, track=self.track,
+                            folder=os.path.abspath(self.paths.fragments),
+                            target=self.store.data.target_duration, items=items)
 
     async def _fetch(self, seg: Segment, dest: Path):
         return await fetch_with_retry(self.ctx.fetcher, FetchRequest(

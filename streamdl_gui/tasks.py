@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 
 from streamdl.utils.paths import StreamPaths, long_path
 
+from . import preview
+
 QUEUED, PREPARING, WAITING, DOWNLOADING, LIVE = "queued", "preparing", "waiting", "downloading", "live"
 DECRYPTING, MERGING, STOPPING, BROWSER = "decrypting", "merging", "stopping", "browser"
 STOPPED, FAILED, DONE = "stopped", "failed", "done"
@@ -74,6 +76,7 @@ class Task:
     pending_move: Optional[Path] = None             # 下載結束後移到這裡
     pending_delete: Optional[bool] = None           # 停止後移除任務；True：連同檔案
     busy_files: bool = False        # 正在移動 / 刪除檔案
+    streams: dict = field(default_factory=dict)     # 預覽用：下載器回報的串流與片段
 
     @property
     def file_title(self) -> str:
@@ -123,6 +126,8 @@ class Task:
                 self.used.update(event.get("used") or [])
                 self.created.update(event.get("created") or [])
                 self.created_dirs.update(event.get("dirs") or [])
+            elif state in ("stream", "segments", "output"):
+                preview.record(self.streams, event)
             elif state == "choosing":
                 self.choosing += 1
                 self._set(CHOOSING)

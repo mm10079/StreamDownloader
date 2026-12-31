@@ -47,6 +47,7 @@ assets/icon.ico 程式圖示（兩個 exe 的檔案圖示、GUI 視窗圖示；s
 app.py          tkinter 主視窗：下載佇列頁、分頁設定、支援頁、右鍵選單動作、各種對話框
 files.py        任務檔案的移動與移到資源回收筒（只處理傳入的項目）
 sites.py        目前載入的適配器清單與支援頁分組（支援頁、帳號清單）
+preview.py      預覽播放：片段回報的彙整、只追加的播放清單、本機服務、尋找與啟動 mpv / VLC（不依賴畫面元件）
 plugins.py      ZIP 外掛包的驗證、安裝 / 停用 / 刪除、打包（不匯入外掛程式碼）
 tasks.py        下載佇列：任務狀態、排程上限、同名輸出改名（不依賴畫面元件）
 widgets.py      自繪元件：整列填充清單、可截斷標籤卡、扁平按鈕 / 勾選 / 數字箭頭 / 捲軸 / 右鍵選單（不用原生 `Scrollbar` / `Spinbox`：Windows 上無法配色）
@@ -83,6 +84,7 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 - **網站帳號範圍**：`Options.accounts` 非 None 時（GUI / API），`extractor._extractor.options_for` 只把該提取器的帳密交給網域相符的網址。新的需登入適配器要設 `need_auth`、`domains`、`display_name`、`url_types`。
 - **任務檔案**：pipeline 以 `state: files` 事件回報 `used`（續傳資料）與 `created`（開始前不存在的項目）。刪除只動 `created`；新增會寫檔的協定要一併回報。刪除 / 移動前必須先確認下載執行緒已結束（ffmpeg 子程序在中斷時會結束）。檔案的存在檢查與移動一律用 `utils.paths.path_exists` / `long_path`：長路徑支援預設關閉時，`Path.exists()` 會把超過 260 字元的檔案當成不存在（`tests/unit/test_long_path.py` 模擬）。
 - **畫質**：HLS / DASH 一律經 `protocol/quality.select_quality`（手動選擇記在 `backup/{標題}/quality.json`）。
+- **預覽播放**：HLS 協定以 `state: segments` 回報每個片段（排入時 pending、完成時 done / failed，只給本地檔名，不含金鑰內容），pipeline 回報 `stream` / `output`。不可依賴 `store.json`（每 20 段才寫一次）。清單只能往後追加：列到第一個未完成的片段為止。移動 / 刪除任務檔案前必須先 `App.stop_preview`（它會等播放器與請求結束）。本機服務不可記錄任何要求（網址有 token）。打包版啟動外部程式前要 `SetDllDirectoryW(None)`。
 - **progress_hook 事件**：進度事件有 `stage`；另有 `type: state` 事件（`log.state()`，終端機與記錄檔忽略）。提取器在等待開播時要呼叫 `log.state("waiting")`。
 - **GUI 的 `_poll`**：事件迴圈裡不可開阻塞的訊息框（沒按掉前進度與排隊都停住），通知用 `_notice`；任何詢問視窗開著時不可自動套用更新重啟（`confirming_close`）。
 - **GUI 更新**：release 資產名稱必須是 `StreamDownloaderGUI.exe`、tag 為 `vX.Y.Z`，否則舊版找不到或無法驗證。

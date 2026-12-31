@@ -216,13 +216,13 @@ def test_old_config_file_still_loads_and_gets_ui_defaults(tmp_path):
                                 "window": {"geometry": "920x820", "advanced": True}}), encoding="utf-8")
     settings = config.load(path)
     assert settings["options"]["quality"] == 2 and settings["window"]["advanced"] is True
-    assert settings["ui"] == {"theme": "dark", "max_tasks": 3, "check_updates": True, "skip_version": ""}
+    assert settings["ui"] == {"theme": "dark", "max_tasks": 3, "check_updates": True, "skip_version": "", "player": ""}
 
 
 def test_ui_settings_roundtrip_and_bad_values(tmp_path):
     path = tmp_path / "config.json"
-    config.save({"ui": {"theme": "light", "max_tasks": 5, "check_updates": False, "skip_version": "9.0"}}, path)
-    assert config.load(path)["ui"] == {"theme": "light", "max_tasks": 5, "check_updates": False, "skip_version": "9.0"}
+    config.save({"ui": {"theme": "light", "max_tasks": 5, "check_updates": False, "skip_version": "9.0", "player": "C:/p/mpv.exe"}}, path)
+    assert config.load(path)["ui"] == {"theme": "light", "max_tasks": 5, "check_updates": False, "skip_version": "9.0", "player": "C:/p/mpv.exe"}
     path.write_text(json.dumps({"ui": {"theme": "pink", "max_tasks": 0, "check_updates": "yes"}}), encoding="utf-8")
     assert config.load(path)["ui"] == config.default_ui()
     assert set(theme.DARK) == set(theme.LIGHT)
