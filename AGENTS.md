@@ -47,6 +47,7 @@ assets/icon.ico 程式圖示（兩個 exe 的檔案圖示、GUI 視窗圖示；s
 app.py          tkinter 主視窗：下載佇列頁、分頁設定、支援頁、右鍵選單動作、各種對話框
 files.py        任務檔案的移動與移到資源回收筒（只處理傳入的項目）
 sites.py        目前載入的適配器清單（支援頁、帳號清單）
+plugins.py      ZIP 外掛包的驗證、安裝 / 停用 / 刪除、打包（不匯入外掛程式碼）
 tasks.py        下載佇列：任務狀態、排程上限、同名輸出改名（不依賴畫面元件）
 widgets.py      自繪元件：整列填充清單、可截斷標籤卡、扁平按鈕 / 勾選 / 數字箭頭 / 捲軸 / 右鍵選單（不用原生 `Scrollbar` / `Spinbox`：Windows 上無法配色）
 layout.py       文字截斷與標籤寬度計算
@@ -77,6 +78,7 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 - **GUI 代碼解鎖**：回溯（`backfill`）與外掛資料夾（`plugins`）預設隱藏，進階設定「解鎖功能…」輸入代碼後才顯示；未解鎖時送出的值一律為預設（關 / 空白）。目的只是避免一般使用者隨手啟用，不是安全機制（CLI 參數仍可用、設定檔可改）。**代碼明文不可寫進 repo**（公開）：程式只存雜湊，測試以 monkeypatch 的測試代碼進行；新增代碼用 `unlock.code_hash()` 算出雜湊加入 `_CODES`。
 - **GUI**：設定檔不寫入明文密碼與網址（`config.NEVER_SAVE`）；使用者勾選「記住密碼」時只存 Windows DPAPI 加密結果（`credentials.password_dpapi`，`streamdl_gui/secret.py`，綁定目前的 Windows 使用者；無法解密時捨棄並提示重新輸入；非 Windows 不提供）；無主控台時（pythonw、視窗版 exe）`_prepare_windowed_process` 讓所有子程序預設 `CREATE_NO_WINDOW`（否則 ffmpeg、chromedriver 會跳出黑色視窗），並把為 None 的 stdout / stderr 導向 devnull。
 - **GUI 多任務**：每個任務一個執行緒與事件迴圈。行程內共用的東西要能並行：提取器清單載入（鎖）、瀏覽器啟動（鎖；固定設定檔被前一個任務占用時改用副本）、輸出路徑（`core/claims.py`：另一個下載正在寫同名輸出時該串流失敗）。新增模組層級的可變狀態時要考慮這點。
+- **ZIP 外掛**：匯入與管理時不可執行外掛程式碼；安裝的內容必須是使用者確認時檢查過的那一份（整包讀進記憶體）。載入清單在啟動時決定（`App.plugin_loaded`），之後的變更重開生效；安裝的外掛資料夾不寫進「外掛資料夾」設定。需解鎖 `plugins`。
 - **彈出視窗**：GUI 不用 `messagebox` / `simpledialog`（無法配色），用 `App._message` / `_ask_string`（阻塞呼叫端但事件迴圈照跑）；`_poll` 裡只能用 `_notice`。
 - **網站帳號範圍**：`Options.accounts` 非 None 時（GUI / API），`extractor._extractor.options_for` 只把該提取器的帳密交給網域相符的網址。新的需登入適配器要設 `need_auth`、`domains`、`display_name`、`url_types`。
 - **任務檔案**：pipeline 以 `state: files` 事件回報 `used`（續傳資料）與 `created`（開始前不存在的項目）。刪除只動 `created`；新增會寫檔的協定要一併回報。刪除 / 移動前必須先確認下載執行緒已結束（ffmpeg 子程序在中斷時會結束）。檔案的存在檢查與移動一律用 `utils.paths.path_exists` / `long_path`：長路徑支援預設關閉時，`Path.exists()` 會把超過 260 字元的檔案當成不存在（`tests/unit/test_long_path.py` 模擬）。

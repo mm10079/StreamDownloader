@@ -59,10 +59,29 @@ python -m streamdl_gui  # 或從原始碼執行
 - **併發下載數**：每個任務同時下載的片段數（預設 8）
 - **網站帳號**：每個網站各存一組，只交給該網站。舊版的單一帳號需在此指定網站後才會使用
 - **支援**：列出目前載入的適配器（含外掛）與載入失敗的項目
+- **外掛**（解鎖後顯示）：匯入 ZIP 外掛包、停用、刪除；變更在重新啟動程式後生效。格式見下方「外掛包」
 - 「設定」以標籤分類；配色可選深色（預設）或淺色
 - **更新**：啟動時查詢本專案的 GitHub Releases，有新版只通知；按「下載更新」才下載，驗證大小與 SHA-256 後，等所有任務結束才替換並重新啟動（僅 exe 版；其他安裝方式開啟下載頁面）。可在「關於與更新」關閉自動檢查
 - 設定自動存到 `文件\StreamDownloader\config.json`，下次開啟時帶入
 - 密碼預設不儲存；勾選「記住密碼」時以 Windows 帳號加密（DPAPI）後存入設定檔，只有同一台電腦的同一個 Windows 使用者能解開。取消勾選即刪除
+
+#### 外掛包（ZIP）
+
+外掛是一般的 Python 程式，可以執行任何動作，包括讀取已儲存的帳號密碼；只安裝信任來源的外掛。ZIP 根目錄只能有：
+
+```
+plugin.json          {"format": 1, "id": "example", "name": "範例網站", "version": "1.0.0",
+                      "package": "streamdl_example", "min_version": "0.6.0", "max_version": ""}
+streamdl_example/    含 __init__.py，寫法與 --plugins 的套件相同
+README*、LICENSE*    可有可無
+```
+
+- `id`：小寫英文開頭，可用數字、`-`、`_`，2–40 字；同一個 `id` 再匯入視為更新。`package` 以 `streamdl_` 開頭，各外掛不可重複
+- `min_version` / `max_version`：相容的程式版本，空白表示不限
+- 打包現有套件（需原始碼或 pip 安裝）：`python -m streamdl_gui.plugins pack 路徑/streamdl_example --name 範例網站 --version 1.0.0`
+- 安裝位置：`文件\StreamDownloader\plugins\{id}\`，只供 GUI 使用；CLI 仍用 `--plugins 資料夾`
+- 限制：ZIP 20 MB、解開後 50 MB、500 個項目
+- exe 版的外掛只能匯入程式內已打包的模組：`streamdl`、`httpx`、`requests`、`pydantic`、`rich`、`bs4`、`lxml` 與多數標準函式庫（實測 `sqlite3` 沒有）。外掛無法自行安裝其他套件
 
 ### 命令列
 
