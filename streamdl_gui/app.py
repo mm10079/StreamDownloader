@@ -51,7 +51,9 @@ DEBUG_CHECKS = [
     ("log_file", "寫入記錄檔（回報問題時附上）", ""),
 ]
 TABS = ["一般", "下載內容", "網站帳號", "網路與解密", "除錯與記錄", "關於與更新"]
-PAGES = ["下載佇列", "設定"]
+PAGES = ["下載佇列", "設定", "支援"]
+QUALITY_MODES = [("highest", "最高"), ("lowest", "最低"), ("index", "輸入次序"), ("ask", "手動選擇")]
+MAX_CONCURRENCY = 32
 LEVEL_TAGS = {"DEBUG": "debug", "INFO": "info", "WARNING": "warning", "ERROR": "error"}
 LOG_COLORS = {"debug": "dim", "info": "text", "warning": "wait", "error": "err", "success": "done"}
 LOG_LIMIT = 2000
@@ -193,7 +195,8 @@ class App(tk.Tk):
         self.banner = tk.Frame(root, bg=c["wait_bg"])
         self.body = tk.Frame(root, bg=c["bg"])
         self.body.pack(fill="both", expand=True)
-        self.pages = {PAGES[0]: self._build_queue(), PAGES[1]: self._build_settings()}
+        self.pages = {PAGES[0]: self._build_queue(), PAGES[1]: self._build_settings(),
+                      PAGES[2]: tk.Frame(self.body, bg=c["bg"])}
         self._apply_locks()
         self.show_page(self.page)
         self._refresh_banner()
@@ -203,6 +206,8 @@ class App(tk.Tk):
         if self.page == PAGES[1] and name != self.page:
             self.save_settings()
         self.page = name
+        if name == PAGES[2]:
+            self._render_support()
         c = self.style.c
         for key, item in self.nav.items():
             label, line = item.winfo_children()
@@ -942,6 +947,64 @@ class App(tk.Tk):
             self._relocate(task, item[3], item[4])
         self.queue.schedule()
         self._refresh_queue()
+
+    def _sites(self) -> tuple[list[sites.Site], dict[str, str]]:
+        plugins = "" if self.is_locked("plugins") else self.vars["plugins"].get()
+        return sites.load(plugins)
+
+    # ---------------- 支援列表 ----------------
+    def _render_support(self) -> None:
+        page = self.pages[PAGES[2]]
+        for child in page.winfo_children():
+            child.destroy()
+        s, c = self.style, self.style.c
+        loaded, errors = self._sites()
+        canvas = tk.Canvas(page, bg=c["bg"], highlightthickness=0, width=1, height=1, yscrollincrement=s.px(20))
+        bar = Scrollbar(page, s, canvas.yview)
+        inner = tk.Frame(canvas, bg=c["bg"])
+        window = canvas.create_window(0, 0, window=inner, anchor="nw")
+        canvas.configure(yscrollcommand=bar.set)
+        canvas.pack(side="left", fill="both", expand=True, padx=(s.px(16), s.px(6)), pady=s.px(10))
+
+        def fit(_event=None) -> None:
+            canvas.itemconfigure(window, width=canvas.winfo_width())
+            canvas.configure(scrollregion=(0, 0, 0, max(inner.winfo_reqheight(), canvas.winfo_height())))
+            if inner.winfo_reqheight() <= canvas.winfo_height():
+                bar.pack_forget()           # 放得下時不顯示捲軸
+                canvas.yview_moveto(0)
+            elif not bar.winfo_manager():
+                bar.pack(side="right", fill="y", pady=s.px(10), before=canvas)
+
+        canvas.bind("<Configure>", fit)
+        inner.bind("<Configure>", fit)
+
+        def wheel(event) -> None:
+            if inner.winfo_reqheight() > canvas.winfo_height():
+                canvas.yview_scroll(-int(event.delta / 40), "units")
+
+        def card(title: str, tag: str, detail: str, color: str = "line") -> None:
+            box = tk.Frame(inner, bg=c["panel"], highlightthickness=1, highlightbackground=c[color])
+            box.pack(fill="x", pady=(0, s.px(6)))
+            head = tk.Frame(box, bg=c["panel"])
+            head.pack(fill="x", padx=s.px(12), pady=(s.px(6), 0))
+            tk.Label(head, text=tag, font=s.fonts["small"], fg=c["dim"], bg=c["panel"]).pack(side="right")
+            tk.Label(head, text=title, font=s.fonts["bold"], fg=c["text"], bg=c["panel"], anchor="w").pack(side="left")
+            body = tk.Label(box, text=detail, font=s.fonts["small"], fg=c["text"], bg=c["panel"], justify="left",
+                            anchor="w")
+            body.pack(fill="x", padx=s.px(12), pady=(0, s.px(6)))
+            body.bind("<Configure>", lambda e: body.configure(wraplength=max(e.width - 4, 100)))
+            for widget in (box, head, body, *head.winfo_children()):
+                widget.bind("<MouseWheel>", wheel)
+
+        canvas.bind("<MouseWheel>", wheel)
+        self.support_cards = []
+        for site in loaded:
+            tag = ("需要登入" if site.login else "不需登入") + ("・外掛" if site.plugin else "")
+            card(site.title, tag, "支援：" + site.url_types)
+            self.support_cards.append((site.title, tag))
+        for name, reason in errors.items():
+            card(name, "載入失敗", reason or name, "err")
+            self.support_cards.append((name, "載入失敗"))
 
     def _clear_done(self) -> None:
         self.queue.clear_done()
