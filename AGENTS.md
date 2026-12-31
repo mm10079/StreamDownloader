@@ -82,7 +82,7 @@ unlock.py       以代碼解鎖的功能（回溯、外掛資料夾）：只存�
 - **GUI 多任務**：每個任務一個執行緒與事件迴圈。行程內共用的東西要能並行：提取器清單載入（鎖）、瀏覽器啟動（鎖；固定設定檔被前一個任務占用時改用副本）、輸出路徑（`core/claims.py`：另一個下載正在寫同名輸出時該串流失敗）。新增模組層級的可變狀態時要考慮這點。
 - **ZIP 外掛**：匯入與管理時不可執行外掛程式碼；安裝的內容必須是使用者確認時檢查過的那一份（整包讀進記憶體）。載入清單在啟動時決定（`App.plugin_loaded`），之後的變更重開生效；安裝的外掛資料夾不寫進「外掛資料夾」設定。需解鎖 `plugins`。
 - **彈出視窗**：GUI 不用 `messagebox` / `simpledialog`（無法配色），用 `App._message` / `_ask_string`（阻塞呼叫端但事件迴圈照跑）；`_poll` 裡只能用 `_notice`。
-- **網站帳號範圍**：`Options.accounts` 非 None 時（GUI / API），`extractor._extractor.options_for` 只把該提取器的帳密交給網域相符的網址。新的需登入適配器要設 `need_auth`、`domains`、`display_name`、`url_types`。登入非必要的（TwitCasting）另設 `login_optional`：支援頁列在「不需登入」，帳號欄與帳密傳遞照舊。
+- **網站帳號範圍**：`Options.accounts` 非 None 時（GUI / API），`extractor._extractor.options_for` 只把該提取器的帳密交給網域相符的網址。新的需登入適配器要設 `need_auth`、`domains`、`display_name`、`url_types`。登入非必要的（TwitCasting）另設 `login_optional`：支援頁列在「不需登入」，帳號欄與帳密傳遞照舊。要讓使用者知道的已知限制寫在 `limitations`（選填，支援頁逐條顯示），不要在 GUI 依網站寫死。
 - **任務檔案**：pipeline 以 `state: files` 事件回報 `used`（續傳資料）與 `created`（開始前不存在的項目）。刪除只動 `created`；新增會寫檔的協定要一併回報。刪除 / 移動前必須先確認下載執行緒已結束（ffmpeg 子程序在中斷時會結束）。檔案的存在檢查與移動一律用 `utils.paths.path_exists` / `long_path`：長路徑支援預設關閉時，`Path.exists()` 會把超過 260 字元的檔案當成不存在（`tests/unit/test_long_path.py` 模擬）。
 - **畫質**：HLS / DASH 一律經 `protocol/quality.select_quality`（手動選擇記在 `backup/{標題}/quality.json`）。
 - **預覽播放**：HLS 協定以 `state: segments` 回報每個片段（排入時 pending、完成時 done / failed，只給本地檔名，不含金鑰內容），pipeline 回報 `stream` / `output`。不可依賴 `store.json`（每 20 段才寫一次）。清單只能往後追加：列到第一個未完成的片段為止。移動 / 刪除任務檔案前必須先 `App.stop_preview`（它會等播放器與請求結束）。本機服務不可記錄任何要求（網址有 token）。打包版啟動外部程式前要 `SetDllDirectoryW(None)`。

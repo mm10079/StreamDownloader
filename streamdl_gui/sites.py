@@ -21,6 +21,7 @@ class Site:
     pattern: str = ""       # valid_url_regex
     custom_match: bool = False      # 自己改寫了 match()：無法只靠正則判斷比對範圍
     login_optional: bool = False    # 可登入但非必要
+    limitations: tuple[str, ...] = ()      # 已知限制
 
     @property
     def requires_login(self) -> bool:
@@ -100,5 +101,6 @@ def load(plugin_dirs="") -> tuple[list[Site], dict[str, str]]:
             pattern=config.valid_url_regex or "",
             custom_match=type(extractor).match is not InfoExtractor.match,
             login_optional=config.login_optional,
+            limitations=tuple(config.limitations),
         ))
     return sites, {**errors, **LOAD_ERRORS}

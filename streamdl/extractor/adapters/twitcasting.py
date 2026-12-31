@@ -113,6 +113,10 @@ class TwitCastingExtractor(InfoExtractor):
         display_name="TwitCasting",
         url_types=["直播頁（twitcasting.tv/{創作者}，僅免費公開直播）"],
         description="TwitCasting 免費公開直播",
+        limitations=[
+            "只支援免費公開直播；存檔、付費和限定直播會改用瀏覽器捕捉。",
+            "直播中途切換解析度時，合併的影片可能缺少後段畫面，建議保留 backup（不要關閉「保留備份」）。",
+        ],
         valid_url_regex=f"{LIVE_RE.pattern.replace('?P<creator>', '?:')}|{ARCHIVE_RE.pattern}",
         site_url_regex=rf"{_HOST}(?:[/?#]|$)",
         domains=["twitcasting.tv"],
