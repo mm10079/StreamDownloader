@@ -8,7 +8,7 @@
 - 媒體播放清單回應的 lvhls_ssid_{movie} cookie 由 Session 的 CookieJar 自動帶到片段請求
 - 開播 / 重新連線時的前幾個片段是「載入中」佔位畫面（init.-1.mp4，1280x720），與正式畫面的 init 不同，
   併在一起合併出來的影像只剩佔位的幾秒，因此略過
-- 存檔、限定 / 付費直播、API 沒有可用的 HLS：不使用本適配器的功能，改走預設的瀏覽器監控（匹配 m3u8 / mpd）
+- 存檔、限定 / 付費直播、API 沒有可用的 HLS：不使用本適配器的功能，改走預設的瀏覽器捕捉（匹配 m3u8 / mpd）
 - llfmp4 / webrtc（wss）串流不使用
 """
 import asyncio
@@ -116,7 +116,8 @@ class TwitCastingExtractor(InfoExtractor):
         valid_url_regex=f"{LIVE_RE.pattern.replace('?P<creator>', '?:')}|{ARCHIVE_RE.pattern}",
         site_url_regex=rf"{_HOST}(?:[/?#]|$)",
         domains=["twitcasting.tv"],
-        need_auth=True,         # 可選：有提供帳密時才登入
+        need_auth=True,
+        login_optional=True,    # 有提供帳密時才登入
         priority=10,
         backfill=False,
     )
@@ -129,7 +130,7 @@ class TwitCastingExtractor(InfoExtractor):
             return await self._extract_live(url, ctx)
         except Unsupported as e:
             await log.info(f"TwitCasting：略過專用功能（{e}），改用預設方式匹配 m3u8 / mpd")
-            ctx.declined.add(self.config.name)      # 瀏覽器監控不可再交回本適配器
+            ctx.declined.add(self.config.name)      # 瀏覽器捕捉不可再交回本適配器
             return await BrowserWatchExtractor().extract(url, ctx)
 
     async def _extract_live(self, url: str, ctx: ExtractContext) -> MediaJob:
@@ -219,12 +220,12 @@ class TwitCastingExtractor(InfoExtractor):
             await log.warning(f"TwitCasting：登入失敗（{type(e).__name__}: {e}），改以未登入下載")
         finally:
             if borrowed and browser is not None:
-                ctx.handoff = browser           # 瀏覽器監控的瀏覽器：還回去，改走預設方式時沿用
+                ctx.handoff = browser           # 瀏覽器捕捉的瀏覽器：還回去，改走預設方式時沿用
             elif browser is not None:
                 await ctx.close_browser(browser)
 
     async def prepare_browser(self, url: str, browser, ctx: ExtractContext) -> None:
-        """瀏覽器監控中使用者進入 TwitCasting 時，有提供帳密就先登入"""
+        """瀏覽器捕捉中使用者進入 TwitCasting 時，有提供帳密就先登入"""
         if ctx.options.account and ctx.options.password:
             if await self._login(browser, ctx):
                 await asyncio.to_thread(browser.goto, url)

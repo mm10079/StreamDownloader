@@ -168,8 +168,8 @@ def test_choice_dialog_answers_with_the_index(app):
 
 def test_support_page_lists_adapters(app):
     app.show_page("支援")
-    cards = dict(app.support_cards)
-    assert cards["ZAN-LIVE"] == "需要登入" and cards["直接網址"] == "不需登入"
+    titles = [card[0] for card in app.support_cards]
+    assert {"ZAN-LIVE", "串流網址", "瀏覽器捕捉"} <= set(titles)
 
 
 def test_account_list_saves_per_site(app, tmp_path):

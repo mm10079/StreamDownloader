@@ -45,7 +45,7 @@ def test_live_urls(url, creator):
 
 @pytest.fixture
 def default_download(monkeypatch):
-    """記錄交給預設下載方式（瀏覽器監控）的網址"""
+    """記錄交給預設下載方式（瀏覽器捕捉）的網址"""
     calls = []
 
     async def fake(self, url, ctx):
@@ -173,7 +173,7 @@ class FakeBrowser:
 
 
 def test_default_download_does_not_hand_back(tmp_path, monkeypatch):
-    """退回瀏覽器監控後，停在 TwitCasting 頁面不可再交回本適配器（否則無限循環）"""
+    """退回瀏覽器捕捉後，停在 TwitCasting 頁面不可再交回本適配器（否則無限循環）"""
     ctx = ExtractContext(options=Options(output=tmp_path, account="", password=""), sessions=SessionManager())
 
     async def new_browser(headless=None, profile=False):

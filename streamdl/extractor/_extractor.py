@@ -32,11 +32,14 @@ class ExtractorConfig(BaseModel):
     need_driver: bool = False               # 是否需要啟動瀏覽器
     need_single_driver_session: bool = False  # 每個視角是否需要獨立 session（Session.fork）
     need_auth: bool = False
+    login_optional: bool = False    # need_auth 的網站不登入也能用：支援頁列在「不需登入」，帳號欄與帳密傳遞不變
 
     # 前端顯示與帳密範圍（外掛可省略，省略時以 name / description 顯示）
     display_name: str = ""
     url_types: List[str] = []               # 支援的網址類型（給使用者看的說明）
     domains: List[str] = []                 # 帳密只交給這些網域（含子網域）的網址
+    # 支援頁上併入哪個適配器（填它的 name）；省略時只和同名的合併。只影響顯示，帳密仍以自己的 name 區分
+    adapter: str = ""
 
 
 def options_for(options: Options, extractor: "InfoExtractor", url: str) -> Options:
@@ -58,7 +61,7 @@ class ExtractContext:
     sessions: SessionManager
     browsers: list["BaseBrowser"] = field(default_factory=list)
     handoff: Optional["BaseBrowser"] = None     # 瀏覽器監控交給網站提取器沿用的瀏覽器
-    declined: set[str] = field(default_factory=set)     # 改走預設下載方式的提取器，瀏覽器監控不再交給它
+    declined: set[str] = field(default_factory=set)     # 改走預設下載方式的提取器，瀏覽器捕捉不再交給它
     stop: asyncio.Event = field(default_factory=asyncio.Event)   # 使用者按 Ctrl+C（軟停止）
 
     def new_session(self, headers: Optional[dict] = None) -> Session:
