@@ -233,6 +233,7 @@ class ZaikoExtractor(InfoExtractor):
             if not wait:
                 raise ZaikoError(f"尚未開始（{first:%Y-%m-%d %H:%M}），未啟用 --wait")
             await log.info(f"zaiko：等待開始 {first:%Y-%m-%d %H:%M:%S}（開演前 1 分鐘進入直播間）")
+            await log.state("waiting")
             while (remain := (first - datetime.now().astimezone()).total_seconds() - 60) > 0:
                 try:
                     await asyncio.wait_for(ctx.stop.wait(), timeout=min(remain, 600))
@@ -422,6 +423,7 @@ class ZaikoExtractor(InfoExtractor):
                               f"可以在瀏覽器中自行進入並開始播放：{target}")
         else:
             await log.info(f"zaiko：已進入「{room.label}」直播間，等待播放器載入串流（未自動播放時請按播放）")
+        await log.state("waiting")
         last_remind = last_reload = time.monotonic()
         while not ctx.stop.is_set():
             try:

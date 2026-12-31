@@ -22,9 +22,9 @@ def size(n: float) -> str:
 
 
 async def run_in_thread(label: str, total: float, func: Callable[..., T], *args,
-                        fmt: Callable[[float], str] = lambda v: f"{v:.0f}") -> T:
+                        fmt: Callable[[float], str] = lambda v: f"{v:.0f}", stage: str = "download") -> T:
     """在背景執行緒執行 func(*args, report)；func 以 report(目前進度) 回報，這裡定期更新進度條"""
-    progress = await log.Progress.create(label, total=max(total, 1))
+    progress = await log.Progress.create(label, total=max(total, 1), stage=stage)
     state = {"value": 0.0}
 
     def report(value: float) -> None:

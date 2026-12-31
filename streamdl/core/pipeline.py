@@ -18,6 +18,7 @@ from ..protocol import StreamContext, StreamError, StreamResult, protocol_for
 from ..session import SessionManager
 from ..utils import log, runlog
 from ..utils.paths import StreamPaths, sanitize_filename, sniff_extension
+from . import claims
 from .models import AttachmentKind, AttachmentSpec, MediaJob, StreamSpec
 from .options import Options
 from .result import AttachmentOutcome, DownloadResult, StreamOutcome
@@ -103,6 +104,7 @@ class Pipeline:
             return
         if not self.options.media:      # --no-media 不進入直播間，沒有需要繼續觀看的瀏覽器
             return
+        await log.state("lingering")
         await log.info(f"全部任務已結束，{len(self.ctx.browsers)} 個瀏覽器仍保持開啟，可以繼續觀看")
         await log.ask("按 Enter 關閉瀏覽器並結束（或按 Ctrl+C）…", stop=self.stop)
 
@@ -141,19 +143,30 @@ class Pipeline:
             await log.warning("提取結果沒有任何可下載的內容")
             return result
 
-        async with asyncio.TaskGroup() as tg:
-            stream_tasks = [tg.create_task(self._run_stream(s, output_dir)) for s in job.streams]
-            attach_task = tg.create_task(self._download_attachments(job.attachments, output_dir)) if job.attachments else None
-        result.streams = [t.result() for t in stream_tasks]
-        if attach_task:
-            result.attachments = attach_task.result()
+        await log.state("job", title=job.title, extractor=self.extractor_name, streams=len(job.streams))
+        try:
+            async with asyncio.TaskGroup() as tg:
+                stream_tasks = [tg.create_task(self._run_stream(s, output_dir)) for s in job.streams]
+                attach_task = tg.create_task(self._download_attachments(job.attachments, output_dir)) if job.attachments else None
+            result.streams = [t.result() for t in stream_tasks]
+            if attach_task:
+                result.attachments = attach_task.result()
+        finally:
+            claims.release(self)
         return result
 
     async def _run_stream(self, stream: StreamSpec, output_dir: Path) -> StreamOutcome:
         """單一串流失敗不影響其他串流"""
-        backup = StreamPaths(output_dir, stream.title).backup
+        paths = StreamPaths(output_dir, stream.title)
+        backup = paths.backup
         outcome = StreamOutcome(title=stream.title, kind=stream.kind, url=stream.url, ok=False,
                                 backup=backup if backup.exists() else None)
+        if not claims.claim(paths.output_dir / paths.title, self):
+            outcome.error = (f"另一個進行中的下載正在寫入同名的輸出（{paths.output_dir / paths.title}）；"
+                             f"請等它結束後重試，或改用不同的標題 / 輸出資料夾")
+            await log.error(f"[{stream.title}] {outcome.error}")
+            return outcome
+        await log.state("downloading")
         ctx = StreamContext(stream=stream, options=self.options, sessions=self.sessions,
                             fetcher=self.fetcher, output_dir=output_dir, stop=self.stop)
         try:
@@ -212,6 +225,9 @@ class Pipeline:
             dest = output_dir / item.path
             dest = dest.with_name(sanitize_filename(dest.name))
             dest.parent.mkdir(parents=True, exist_ok=True)
+            if not claims.claim(dest, self):
+                await log.warning(f"另一個進行中的下載正在寫入同一個附件，略過：{dest}")
+                return AttachmentOutcome(dest, False, item.url)
             if item.kind is AttachmentKind.JSON:
                 dest.write_text(json.dumps(item.data, ensure_ascii=False, indent=2), encoding="utf-8")
                 return AttachmentOutcome(dest, True)

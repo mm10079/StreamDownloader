@@ -333,6 +333,7 @@ class SingularLiveExtractor(InfoExtractor):
         if not wait:
             raise SingularError(f"內容尚未開放（{target_time:%Y-%m-%d %H:%M}），未啟用 --wait")
         await log.info(f"SINGULAR LIVE：等待開放 {target_time:%Y-%m-%d %H:%M:%S}")
+        await log.state("waiting")
         while (remain := (target_time - datetime.now().astimezone()).total_seconds()) > 0:
             try:
                 await asyncio.wait_for(ctx.stop.wait(), timeout=min(remain, 600))

@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -12,6 +13,8 @@ from ..session import Session, SessionManager
 
 if TYPE_CHECKING:
     from ..driver.base_driver import BaseBrowser
+
+_BROWSER_START = threading.Lock()
 
 
 class ExtractorConfig(BaseModel):
@@ -63,6 +66,26 @@ class ExtractContext:
         elif self.handoff is not None:
             browser, self.handoff = self.handoff, None
             await self.close_browser(browser)           # 提取器不沿用（例如不需固定設定檔）→ 關閉，避免殘留視窗
+        # 多個下載同時進行時（各自在自己的執行緒），「檢查設定檔是否占用 → 啟動 Chrome」必須逐一進行，
+        # 否則兩邊都以為固定設定檔可用；undetected-chromedriver 同時改寫 chromedriver 也會失敗
+        while not _BROWSER_START.acquire(blocking=False):
+            await asyncio.sleep(0.2)
+        try:
+            browser, source = await self._launch_browser(profile, want_headless, get_browser_class, BrowserType)
+        finally:
+            _BROWSER_START.release()
+        if source is not None:
+            try:
+                cookies = await asyncio.to_thread(source.export_cookies)
+                count = await asyncio.to_thread(browser.import_cookies, cookies)
+                await log.debug(f"已從原瀏覽器複製 {count} 個 cookies")
+            except Exception as e:
+                await log.debug(f"複製 cookies 失敗：{type(e).__name__}: {e}")
+        return browser
+
+    async def _launch_browser(self, profile: bool, want_headless: bool, get_browser_class, BrowserType):
+        from pathlib import Path
+        from ..utils import log
         try:
             browser = get_browser_class(BrowserType.UC)()
             from undetected_chromedriver import ChromeOptions
@@ -96,14 +119,7 @@ class ExtractContext:
             await asyncio.to_thread(browser.close)      # 刪除設定檔副本
             raise
         self.browsers.append(browser)
-        if source is not None:
-            try:
-                cookies = await asyncio.to_thread(source.export_cookies)
-                count = await asyncio.to_thread(browser.import_cookies, cookies)
-                await log.debug(f"已從原瀏覽器複製 {count} 個 cookies")
-            except Exception as e:
-                await log.debug(f"複製 cookies 失敗：{type(e).__name__}: {e}")
-        return browser
+        return browser, source
 
     async def close_browser(self, browser: "BaseBrowser") -> None:
         """提前關閉單一瀏覽器（例如監控用瀏覽器交接後）"""

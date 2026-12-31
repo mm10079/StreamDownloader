@@ -5,7 +5,7 @@ from typing import Awaitable, Callable, Literal, Optional
 
 from rich.markup import escape
 
-from .console import Message, Color, LogLevel, Status
+from .console import Message, Color, LogLevel, Status, MessageType
 
 
 async def debug(message: str) -> None:
@@ -28,14 +28,20 @@ async def error(message: str) -> None:
     await Message.log(escape(message), color=Color.RED, loglevel=LogLevel.ERROR, status=Status.ERROR).push()
 
 
+async def state(name: str, **data) -> None:
+    """通知前端任務狀態（例如 waiting）；終端機畫面與記錄檔不顯示"""
+    await Message(message=name, data=data, msg_type=MessageType.STATE).push()
+
+
 class Progress:
     """單一進度條的薄包裝"""
     def __init__(self, task_id: int):
         self.task_id = task_id
 
     @classmethod
-    async def create(cls, message: str, total: float = 0) -> "Progress":
+    async def create(cls, message: str, total: float = 0, stage: str = "download") -> "Progress":
         msg = Message.progress(message=escape(message), total=total)
+        msg.stage = stage
         await msg.push()
         return cls(int(msg.task_id))
 

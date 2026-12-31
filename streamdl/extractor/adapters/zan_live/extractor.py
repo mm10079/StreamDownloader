@@ -219,6 +219,7 @@ class ZanLiveExtractor(InfoExtractor):
             elif wait and elapsed < LIVE_URL_TIMEOUT:
                 if not announced:
                     await log.info(f"ZAN-LIVE：{label}直播間已開放但串流尚未開始，等待中…")
+                    await log.state("waiting")
                     announced = True
                 await asyncio.sleep(LIVE_URL_POLL)
                 await asyncio.to_thread(browser.goto, playroom)
@@ -259,6 +260,7 @@ class ZanLiveExtractor(InfoExtractor):
             await log.info(f"ZAN-LIVE：尚未開放（{target:%Y-%m-%d %H:%M}），未啟用 --wait")
             return False
         await log.info(f"ZAN-LIVE：等待開放 {target:%Y-%m-%d %H:%M:%S}")
+        await log.state("waiting")
         while (remain := (target - datetime.now().astimezone()).total_seconds()) > 0:
             await asyncio.sleep(min(remain, 600))
             if remain > 600:

@@ -6,6 +6,7 @@
 - 寫入前一律經過 redact.redact_text 遮蔽敏感資訊
 - 以 contextvar 對應到目前的 Pipeline.run：asyncio 子任務與 to_thread 會自動繼承，多個下載同時進行也不會混在一起
 """
+import itertools
 import os
 import platform
 import subprocess
@@ -83,7 +84,13 @@ def open_run(options: "Options") -> Optional[RunLog]:
         folder.mkdir(parents=True, exist_ok=True)
         _rotate(folder, KEEP - 1)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
-        path = folder / f"{PREFIX}{stamp}.log"
+        for n in itertools.count(1):
+            path = folder / f"{PREFIX}{stamp}{'' if n == 1 else f'-{n}'}.log"
+            try:
+                path.touch(exist_ok=False)
+                break
+            except FileExistsError:
+                continue
         run = RunLog(path)
     except OSError:
         return None

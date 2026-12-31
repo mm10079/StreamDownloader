@@ -37,7 +37,7 @@ async def run_ffmpeg(exe: str, args: list[str], label: str, cwd: Optional[Path] 
     proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=str(cwd) if cwd else None,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    progress = await log.Progress.create(label, total=total or 1)
+    progress = await log.Progress.create(label, total=total or 1, stage="merge")
     state = {"total": total or 0.0, "done": 0.0, "speed": ""}
     tail: deque[str] = deque(maxlen=40)
 

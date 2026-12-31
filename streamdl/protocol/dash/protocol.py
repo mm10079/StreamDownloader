@@ -215,7 +215,8 @@ class DashProtocol(StreamProtocol):
                     for seg in track.store.pending():       # 先排上次未完成的（續傳）
                         self.schedule(track, seg)
                     track.ingest(manifest.find(track.rep_id, track.kind))   # 新片段在 ingest 內排程
-                    track.progress = await log.Progress.create(track.title, total=len(track.store))
+                    track.progress = await log.Progress.create(track.title, total=len(track.store),
+                                                                stage="live" if manifest.dynamic else "download")
                     if allow_backfill and track.template is not None:
                         tg.create_task(self._guard(track.backfill(), f"{track.kind} 軌回溯"))
                 if manifest.dynamic:
@@ -381,7 +382,7 @@ class DashProtocol(StreamProtocol):
 
         files = []
         for track in self.tracks:
-            path = await run_in_thread(f"串接 {track.title}", len(track.store), track.concat)
+            path = await run_in_thread(f"串接 {track.title}", len(track.store), track.concat, stage="concat")
             if track.key_candidates:
                 sample = track.sample()
                 track.decrypt_key = await pick_cenc_key(sample, track.key_candidates, self.ctx.options.ffmpeg)

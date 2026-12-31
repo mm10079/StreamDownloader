@@ -19,6 +19,7 @@ class MessageType(str, Enum):
     LOG = "log"
     PROGRESS = "progress"
     PROGRESS_UPDATE = "progress_update"
+    STATE = "state"                   # 任務狀態（只給 progress_hook；畫面與記錄檔忽略）
 
     def __str__(self):
         return self.value
@@ -99,6 +100,8 @@ class Message(BaseModel):
     status: Status = Status.NONE
     loglevel: LogLevel = LogLevel.INFO
     msg_type: MessageType = MessageType.LOG
+    stage: str = ""                 # 進度所屬階段：download / live / decrypt / concat / merge
+    data: dict = {}                 # STATE 訊息附帶的資料
 
     # 用於儲存定位資訊的欄位
     calling_file: Optional[str] = None # 呼叫者的檔案名稱

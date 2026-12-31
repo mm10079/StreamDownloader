@@ -62,7 +62,8 @@ class HlsProtocol(StreamProtocol):
         if len(self._user_keys) > 1:
             await self._verify_user_keys()
 
-        self._progress = await log.Progress.create(self.paths.title, total=len(self.store))
+        self._progress = await log.Progress.create(self.paths.title, total=len(self.store),
+                                                   stage="live" if playlist.is_live else "download")
         try:
             async with asyncio.TaskGroup() as tg:
                 self._tg = tg

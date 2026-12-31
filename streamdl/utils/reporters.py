@@ -6,7 +6,10 @@
 progress_hook 收到的事件：
     {"type": "log", "level": "INFO", "message": "..."}
     {"type": "progress", "id": 1, "status": "started" | "running" | "finished" | "error",
-     "description": "...", "completed": 12.0, "total": 100.0}
+     "description": "...", "completed": 12.0, "total": 100.0,
+     "stage": "download" | "live" | "decrypt" | "concat" | "merge"}
+    {"type": "state", "state": "job" | "downloading" | "waiting" | "lingering", ...}
+        job 另有 title、extractor、streams（串流數）
 """
 import itertools
 import logging
@@ -61,6 +64,7 @@ class HookPusher(BasePusher):
         self._descriptions: dict[int, str] = {}
         self._totals: dict[int, Optional[float]] = {}
         self._completed: dict[int, Optional[float]] = {}
+        self._stages: dict[int, str] = {}
 
     def _emit(self, event: dict[str, Any]) -> None:
         try:
@@ -70,6 +74,9 @@ class HookPusher(BasePusher):
 
     async def push(self, message: Message) -> None:
         await self.inner.push(message)      # inner 會為新的進度分配 task_id
+        if message.msg_type is MessageType.STATE:
+            self._emit({**message.data, "type": "state", "state": message.message})
+            return
         text = plain(message.message)
         if message.msg_type is MessageType.LOG:
             if text:
@@ -87,6 +94,8 @@ class HookPusher(BasePusher):
             status = "running"
         if text and status in ("started", "running"):
             self._descriptions[tid] = text
+        if message.stage:
+            self._stages[tid] = message.stage
         if message.total is not None:
             self._totals[tid] = message.total
         if message.completed is not None:
@@ -95,9 +104,10 @@ class HookPusher(BasePusher):
             "type": "progress", "id": tid, "status": status,
             "description": self._descriptions.get(tid, text) if status in ("started", "running") else text,
             "completed": self._completed.get(tid), "total": self._totals.get(tid),
+            "stage": self._stages.get(tid, "download"),
         })
         if status in ("finished", "error"):
-            for d in (self._descriptions, self._totals, self._completed):
+            for d in (self._descriptions, self._totals, self._completed, self._stages):
                 d.pop(tid, None)
 
 

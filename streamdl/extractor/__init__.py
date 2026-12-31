@@ -1,6 +1,7 @@
 import importlib
 import pkgutil
 import sys
+import threading
 from pathlib import Path
 from typing import Iterable, Optional, Union
 
@@ -8,6 +9,8 @@ from ._extractor import ExtractContext, ExtractorConfig, InfoExtractor
 
 _ALL_EXTRACTORS: list[InfoExtractor] = []
 LOAD_ERRORS: dict[str, str] = {}
+# GUI 佇列會在多個執行緒同時下載：清單載入完成前，其他執行緒不可讀到只載入一部分的清單
+_LOAD_LOCK = threading.RLock()
 
 
 def _register_module(module) -> None:
@@ -58,28 +61,31 @@ def load_plugins(dirs: Iterable[Union[str, Path]]) -> list[str]:
 
     外掛只由呼叫端明確指定（CLI --plugins、API plugins=…），不會自動搜尋任何位置；
     載入後在本行程中持續有效。"""
-    load_extractors()
-    errors: list[str] = []
-    for item in dirs:
-        root = Path(item).expanduser()
-        if not root.is_dir():
-            errors.append(f"找不到外掛資料夾：{root}")
-            continue
-        key = str(root.resolve()).casefold()
-        if key in _LOADED_PLUGIN_ROOTS:
-            continue
-        _LOADED_PLUGIN_ROOTS.add(key)
-        errors.extend(_load_external_plugins(root))
-    _ALL_EXTRACTORS.sort(key=lambda e: e.config.priority)
-    return errors
+    with _LOAD_LOCK:
+        load_extractors()
+        errors: list[str] = []
+        for item in dirs:
+            root = Path(item).expanduser()
+            if not root.is_dir():
+                errors.append(f"找不到外掛資料夾：{root}")
+                continue
+            key = str(root.resolve()).casefold()
+            if key in _LOADED_PLUGIN_ROOTS:
+                continue
+            _LOADED_PLUGIN_ROOTS.add(key)
+            errors.extend(_load_external_plugins(root))
+        _ALL_EXTRACTORS.sort(key=lambda e: e.config.priority)
+        return errors
 
 
 def load_extractors() -> list[InfoExtractor]:
-    if not _ALL_EXTRACTORS:
-        from . import adapters
-        _walk_and_load(adapters.__path__[0], adapters.__name__)
-        _ALL_EXTRACTORS.sort(key=lambda e: e.config.priority)
-    return _ALL_EXTRACTORS
+    """目前可用的提取器（依 priority 排序的副本）"""
+    with _LOAD_LOCK:
+        if not _ALL_EXTRACTORS:
+            from . import adapters
+            _walk_and_load(adapters.__path__[0], adapters.__name__)
+            _ALL_EXTRACTORS.sort(key=lambda e: e.config.priority)
+        return list(_ALL_EXTRACTORS)
 
 
 def find_extractor(url: str) -> Optional[InfoExtractor]:
