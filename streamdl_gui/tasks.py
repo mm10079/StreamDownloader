@@ -33,7 +33,7 @@ FINISHED = (STOPPED, FAILED, DONE)
 DEFAULT_LIMIT, MAX_LIMIT = 3, 10
 DEFAULT_TITLE = "media"
 
-EXTRACTOR_NAMES = {"direct": "直接網址", "browser": "瀏覽器監控", "zan-live": "ZAN-LIVE", "singular-live": "SINGULAR LIVE",
+EXTRACTOR_NAMES = {"direct": "串流網址", "browser": "瀏覽器捕捉", "zan-live": "ZAN-LIVE", "singular-live": "SINGULAR LIVE",
                    "zaiko": "zaiko", "twitter-space": "Twitter Space"}
 _DEFAULT_NAMED = re.compile(rf"{DEFAULT_TITLE}( \(\d+\))?")
 _URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
@@ -85,7 +85,7 @@ class Task:
         if not _DEFAULT_NAMED.fullmatch(self.file_title):
             return self.file_title
         if not self.url:
-            return "瀏覽器監控"
+            return "瀏覽器捕捉"
         parts = urlsplit(self.url)
         return f"{parts.netloc}{parts.path}" or self.url
 
@@ -285,7 +285,7 @@ class TaskQueue:
         return any(t.running or t.locked or t.state == QUEUED for t in self.tasks)
 
     def unique_title(self, url: str, title: str, output: str) -> str:
-        """直接網址的預設標題都是 media：不同來源不可寫進同一個備份資料夾"""
+        """串流網址的預設標題都是 media：不同來源不可寫進同一個備份資料夾"""
         def key(value) -> str:
             return os.path.normcase(os.path.abspath(value or "downloads"))
 
