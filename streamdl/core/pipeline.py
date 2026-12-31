@@ -192,6 +192,7 @@ class Pipeline:
             await log.error(f"[{stream.title}] {outcome.error}")
             return outcome
         await log.state("downloading")
+        await log.state("stream", title=paths.title, kind=stream.kind.value)
         await self._announce_files(stream, paths)
         ctx = StreamContext(stream=stream, options=self.options, sessions=self.sessions,
                             fetcher=self.fetcher, output_dir=output_dir, stop=self.stop)
@@ -229,6 +230,7 @@ class Pipeline:
         outcome.ok = ok
         if ok and result.output and result.output.exists():
             outcome.output = result.output
+            await log.state("output", title=paths.title, path=os.path.abspath(result.output))
         if ok and not self.options.keep_backup and backup.exists():
             await self._remove_backup(stream, backup, outcome)
         return outcome
