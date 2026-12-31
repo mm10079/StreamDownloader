@@ -14,9 +14,10 @@ class Site:
     plugin: bool
 
 
-def load(plugin_dirs: str = "") -> tuple[list[Site], dict[str, str]]:
-    """回傳 (適配器, {載入失敗的模組: 原因})。plugin_dirs：以分號分隔的外掛資料夾"""
-    dirs = [Path(d.strip().strip('"')) for d in plugin_dirs.split(";") if d.strip().strip('"')]
+def load(plugin_dirs="") -> tuple[list[Site], dict[str, str]]:
+    """回傳 (適配器, {載入失敗的模組: 原因})。plugin_dirs：以分號分隔的字串或清單"""
+    items = plugin_dirs.split(";") if isinstance(plugin_dirs, str) else plugin_dirs
+    dirs = [Path(d.strip().strip('"')) for d in items if d.strip().strip('"')]
     errors = {}
     if dirs:
         for message in load_plugins(dirs):

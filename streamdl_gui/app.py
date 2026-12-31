@@ -21,9 +21,9 @@ from streamdl import __version__
 from streamdl.core.options import Options
 from streamdl.utils import runlog
 from streamdl.utils.log import AskRequest
-from streamdl.utils.paths import default_log_dir, path_isdir
+from streamdl.utils.paths import default_log_dir, long_path, path_isdir
 
-from . import config, files, secret, sites, tasks, theme, unlock, update
+from . import config, files, plugins, secret, sites, tasks, theme, unlock, update
 from .runner import DownloadRunner
 from .widgets import (Button, Check, Link, PopupMenu, QueueList, Row, Scrollbar, Segmented, Style, Stepper, TabBar,
                       entry)
@@ -50,7 +50,8 @@ DEBUG_CHECKS = [
     ("verbose", "顯示詳細除錯訊息", ""),
     ("log_file", "寫入記錄檔（回報問題時附上）", ""),
 ]
-TABS = ["一般", "下載內容", "網站帳號", "網路與解密", "除錯與記錄", "關於與更新"]
+PLUGIN_TAB = "外掛"           # 需解鎖「外掛」才顯示
+TABS = ["一般", "下載內容", "網站帳號", "網路與解密", "除錯與記錄", PLUGIN_TAB, "關於與更新"]
 PAGES = ["下載佇列", "設定", "支援"]
 QUALITY_MODES = [("highest", "最高"), ("lowest", "最低"), ("index", "輸入次序"), ("ask", "手動選擇")]
 MAX_CONCURRENCY = 32
@@ -59,6 +60,17 @@ LOG_COLORS = {"debug": "dim", "info": "text", "warning": "wait", "error": "err",
 LOG_LIMIT = 2000
 POLL_MS = 100
 EMPTY_TEXT = "佇列是空的\n\n按「新增下載」，或在視窗內按 Ctrl+V 貼上網址\n網址留空會開啟瀏覽器，手動前往播放頁面"
+
+
+def _modified(item: "plugins.Installed") -> int:
+    try:
+        return os.stat(long_path(item.path / plugins.MANIFEST)).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _size(value: int) -> str:
+    return f"{value / 1024 / 1024:.1f} MB" if value >= 1024 * 1024 else f"{max(value // 1024, 1)} KB"
 
 
 def _option_default(name: str) -> Any:
@@ -96,6 +108,7 @@ class App(tk.Tk):
         self.log_expanded = False
         self.root: Optional[tk.Frame] = None
         self._init_vars()
+        self._init_plugins()
 
         self.title(f"StreamDownloader {__version__}")
         self._set_icon()
@@ -109,6 +122,8 @@ class App(tk.Tk):
         for sequence in ("<Control-v>", "<Control-V>"):
             self.bind_all(sequence, self._on_paste)
         self.after(POLL_MS, self._poll)
+        if self.plugin_loaded:
+            self.after(50, self._sites)     # 啟動時就載入已安裝的外掛，失敗原因可在外掛頁看到
         if check_updates and self.settings["ui"]["check_updates"]:
             self.after(800, lambda: self.check_update(manual=False))
 
@@ -134,6 +149,22 @@ class App(tk.Tk):
         self.max_tasks_var = tk.StringVar(self, value=str(ui["max_tasks"]))
         self.auto_update_var = tk.BooleanVar(self, value=ui["check_updates"])
         self.max_tasks_var.trace_add("write", lambda *_: self._apply_limit())
+
+    def _init_plugins(self) -> None:
+        """啟動時決定這次要載入哪些已安裝的外掛；之後的變更在重新啟動後生效"""
+        self.plugins_dir = self.settings_path.parent / "plugins"
+        plugins.cleanup(self.plugins_dir)
+        self.plugin_loaded: dict[str, tuple[Path, int]] = {}    # {識別碼: (資料夾, plugin.json 修改時間)}
+        if "plugins" in self.unlocked:
+            self.plugin_loaded = {p.id: (p.path, _modified(p)) for p in plugins.installed(self.plugins_dir)
+                                  if p.loadable}
+
+    def _plugin_dirs(self) -> list[str]:
+        """要交給核心的外掛資料夾：使用者指定的資料夾 + 啟動時啟用的已安裝外掛"""
+        if self.is_locked("plugins"):
+            return []
+        chosen = [d.strip().strip('"') for d in self.vars["plugins"].get().split(";")]
+        return [d for d in chosen if d] + [str(path) for path, _ in self.plugin_loaded.values() if path.is_dir()]
 
     def _load_accounts(self) -> None:
         def password_of(token, label: str) -> str:
@@ -217,6 +248,7 @@ class App(tk.Tk):
             self._render_support()
         elif name == PAGES[1]:
             self._render_accounts()
+            self._render_plugins()
         c = self.style.c
         for key, item in self.nav.items():
             label, line = item.winfo_children()
@@ -276,7 +308,7 @@ class App(tk.Tk):
         holder.pack(fill="both", expand=True, padx=s.px(16))
         self.panels = {}
         builders = (self._tab_general, self._tab_content, self._tab_account, self._tab_network,
-                    self._tab_debug, self._tab_about)
+                    self._tab_debug, self._tab_plugins, self._tab_about)
         for name, builder in zip(TABS, builders):
             frame = tk.Frame(holder, bg=c["panel"])
             frame.columnconfigure(1, weight=1)
@@ -287,6 +319,8 @@ class App(tk.Tk):
 
     def _show_tab(self, name: str) -> None:
         self.tab = name
+        if name == PLUGIN_TAB:
+            self._render_plugins()
         for key, frame in self.panels.items():
             if key == name:
                 frame.pack(fill="both", expand=True, padx=self.style.px(18), pady=self.style.px(14))
@@ -392,8 +426,7 @@ class App(tk.Tk):
         self._render_accounts()
 
     def _sites(self) -> tuple[list[sites.Site], dict[str, str]]:
-        plugins = "" if self.is_locked("plugins") else self.vars["plugins"].get()
-        return sites.load(plugins)
+        return sites.load(self._plugin_dirs())
 
     def _render_accounts(self) -> None:
         f = getattr(self, "account_frame", None)
@@ -555,6 +588,11 @@ class App(tk.Tk):
             widget.grid_remove() if self.is_locked("backfill") else widget.grid()
         for widget in self.plugin_widgets:
             widget.grid_remove() if self.is_locked("plugins") else widget.grid()
+        locked = self.is_locked("plugins")
+        self.tabbar.labels = [t for t in TABS if not (locked and t == PLUGIN_TAB)]
+        if locked and self.tab == PLUGIN_TAB:
+            self.tabbar.select(TABS[0])
+        self.tabbar.redraw()
 
     def _unlock(self) -> None:
         code = self._ask_string("解鎖功能", "請輸入代碼：")
@@ -834,6 +872,8 @@ class App(tk.Tk):
 
     def _start_runner(self, task: tasks.Task) -> DownloadRunner:
         options = {**self.form_options(), **task.overrides}
+        if self.plugin_loaded:
+            options["plugins"] = self._plugin_dirs()
         output = Path(options.get("output") or "downloads")
         output.mkdir(parents=True, exist_ok=True)
         task.output_dir = output
@@ -1109,19 +1149,15 @@ class App(tk.Tk):
         self.queue.schedule()
         self._refresh_queue()
 
-    # ---------------- 支援列表 ----------------
-    def _render_support(self) -> None:
-        page = self.pages[PAGES[2]]
-        for child in page.winfo_children():
-            child.destroy()
-        s, c = self.style, self.style.c
-        loaded, errors = self._sites()
-        canvas = tk.Canvas(page, bg=c["bg"], highlightthickness=0, width=1, height=1, yscrollincrement=s.px(20))
-        bar = Scrollbar(page, s, canvas.yview)
-        inner = tk.Frame(canvas, bg=c["bg"])
+    def _scroll_area(self, parent, bg: str, **pack):
+        """可捲動的區域：回傳 (內容框, 滾輪處理函式)；放得下時不顯示捲軸"""
+        s = self.style
+        canvas = tk.Canvas(parent, bg=bg, highlightthickness=0, width=1, height=1, yscrollincrement=s.px(20))
+        bar = Scrollbar(parent, s, canvas.yview)
+        inner = tk.Frame(canvas, bg=bg)
         window = canvas.create_window(0, 0, window=inner, anchor="nw")
         canvas.configure(yscrollcommand=bar.set)
-        canvas.pack(side="left", fill="both", expand=True, padx=(s.px(16), s.px(6)), pady=s.px(10))
+        canvas.pack(side="left", fill="both", expand=True, **pack)
 
         def fit(_event=None) -> None:
             canvas.itemconfigure(window, width=canvas.winfo_width())
@@ -1130,7 +1166,7 @@ class App(tk.Tk):
                 bar.pack_forget()           # 放得下時不顯示捲軸
                 canvas.yview_moveto(0)
             elif not bar.winfo_manager():
-                bar.pack(side="right", fill="y", pady=s.px(10), before=canvas)
+                bar.pack(side="right", fill="y", pady=pack.get("pady", 0), before=canvas)
 
         canvas.bind("<Configure>", fit)
         inner.bind("<Configure>", fit)
@@ -1138,6 +1174,164 @@ class App(tk.Tk):
         def wheel(event) -> None:
             if inner.winfo_reqheight() > canvas.winfo_height():
                 canvas.yview_scroll(-int(event.delta / 40), "units")
+
+        canvas.bind("<MouseWheel>", wheel)
+        inner.bind("<MouseWheel>", wheel)
+        return inner, wheel
+
+    # ---------------- 外掛 ----------------
+    def _tab_plugins(self, f) -> None:
+        self.plugin_frame = f
+        self._render_plugins()
+
+    def _plugin_state(self, item: plugins.Installed, errors: dict[str, str]) -> tuple[str, bool, str]:
+        """(狀態文字, 是否等待重新啟動, 顏色)"""
+        loaded = self.plugin_loaded.get(item.id)
+        if loaded and not item.loadable:
+            return "重新啟動後停止載入", True, "text"
+        if item.error:
+            return f"無法讀取：{item.error}", False, "err"
+        if not item.info.compatible:
+            return f"不相容：需要程式版本 {item.info.requirement}，目前是 {__version__}", False, "err"
+        if not item.enabled:
+            return "已停用", False, "dim"
+        if loaded is None:
+            return "重新啟動後啟用", True, "text"
+        if loaded[1] != _modified(item):
+            return "重新啟動後套用新版本", True, "text"
+        package = item.info.package
+        failed = [r for name, r in errors.items() if name == package or name.startswith(package + ".")]
+        return (f"載入失敗：{failed[0]}", False, "err") if failed else ("已啟用", False, "dim")
+
+    def _render_plugins(self) -> None:
+        f = getattr(self, "plugin_frame", None)
+        if f is None or not f.winfo_exists() or self.is_locked("plugins"):
+            return
+        for child in f.winfo_children():
+            child.destroy()
+        s, c = self.style, self.style.c
+        errors = self._sites()[1]
+        items = plugins.installed(self.plugins_dir)
+        states = [self._plugin_state(item, errors) for item in items]
+        pending = any(state[1] for state in states) or bool(set(self.plugin_loaded) - {i.id for i in items})
+
+        def text(parent, value: str, font: str = "small", color: str = "dim") -> tk.Label:
+            label = tk.Label(parent, text=value, font=s.fonts[font], fg=c[color], bg=parent["bg"], anchor="w",
+                             justify="left")
+            label.bind("<Configure>", lambda e: label.configure(wraplength=max(e.width - 4, 100)))
+            return label
+
+        top = tk.Frame(f, bg=f["bg"])
+        top.pack(fill="x")
+        self.plugin_import = Button(top, s, "匯入 ZIP…", self._import_plugin, primary=True)
+        self.plugin_import.pack(side="right", padx=(s.px(8), 0))
+        text(top, "外掛可以執行任何程式碼，只安裝信任的來源").pack(side="left", fill="x", expand=True)
+        self.plugin_pending = None
+        if pending:
+            self.plugin_pending = text(f, "外掛有變更，重新啟動程式後生效", "bold", "text")
+            self.plugin_pending.configure(bg=c["wait_bg"], padx=s.px(8), pady=s.px(5))
+            self.plugin_pending.pack(fill="x", pady=(s.px(8), 0))
+        holder = tk.Frame(f, bg=f["bg"])
+        holder.pack(fill="both", expand=True, pady=(s.px(8), 0))
+        inner, wheel = self._scroll_area(holder, f["bg"])
+        self.plugin_rows: dict[str, dict] = {}
+        if not items:
+            text(inner, "尚未安裝任何外掛").pack(fill="x", pady=s.px(10))
+        for item, (status, _, color) in zip(items, states):
+            box = tk.Frame(inner, bg=f["bg"], highlightthickness=1, highlightbackground=c["line"])
+            box.pack(fill="x", pady=(0, s.px(6)))
+            buttons = tk.Frame(box, bg=f["bg"])
+            buttons.pack(side="right", padx=s.px(8))
+            made = {}
+            if item.info is not None:
+                made["toggle"] = Button(buttons, s, "停用" if item.enabled else "啟用",
+                                        lambda i=item: self._toggle_plugin(i))
+            made["remove"] = Button(buttons, s, "刪除", lambda i=item: self._remove_plugin(i))
+            for button in made.values():
+                button.pack(side="left", padx=(s.px(6), 0))
+            info = tk.Frame(box, bg=f["bg"])
+            info.pack(side="left", fill="x", expand=True, padx=s.px(10), pady=s.px(5))
+            title = f"{item.info.name}　{item.info.version}" if item.info else item.id
+            text(info, title, "bold", "text").pack(fill="x")
+            text(info, f"識別碼 {item.id}").pack(fill="x")
+            text(info, status, color=color).pack(fill="x")
+            for widget in (box, info, buttons, *info.winfo_children(), *buttons.winfo_children()):
+                widget.bind("<MouseWheel>", wheel, add="+")
+            self.plugin_rows[item.id] = {"status": status, **made}
+
+    def _plugin_in_use(self, plugin_id: str) -> bool:
+        """已載入的外掛在下載進行中不可更換或刪除檔案"""
+        if plugin_id in self.plugin_loaded and self.queue.busy():
+            self._message("外掛使用中", "有任務進行中，請等任務結束後再更新或刪除已載入的外掛。")
+            return True
+        return False
+
+    def _import_plugin(self) -> None:
+        chosen = self._system_dialog(filedialog.askopenfilename, parent=self, title="匯入外掛",
+                                     filetypes=[("外掛包 (ZIP)", "*.zip")])
+        if chosen:
+            self.import_plugin(Path(chosen))
+
+    def import_plugin(self, path: Path) -> None:
+        """檢查 ZIP、顯示資訊，確認後才安裝（不執行外掛的程式碼）"""
+        try:
+            archive = plugins.read_archive(path)
+            current = plugins.check_conflict(self.plugins_dir, archive.info)
+        except plugins.PluginError as e:
+            self._message("無法匯入外掛", str(e))
+            return
+        info = archive.info
+        if not info.compatible:
+            self._message("無法匯入外掛", f"「{info.name}」需要程式版本 {info.requirement}，目前是 {__version__}。")
+            return
+        lines = [f"名稱：{info.name}", f"識別碼：{info.id}", f"版本：{info.version}",
+                 f"相容的程式版本：{info.requirement}", f"套件：{info.package}",
+                 f"內容：{len(archive.files)} 個檔案，{_size(archive.size)}", f"SHA-256：{archive.digest}"]
+        action = f"要更新「{info.name}」嗎？（{current.version} → {info.version}）" if current else f"要安裝「{info.name}」嗎？"
+        warning = "外掛可以執行任何程式碼，包括讀取已儲存的帳號密碼。只安裝你信任來源的外掛。"
+        label = "更新" if current else "安裝"
+        if not self._message(f"{label}外掛", f"{action}\n\n{warning}",
+                             [(label, True, True), ("取消", False, True)], cancel=False, lines=lines):
+            return
+        if current and self._plugin_in_use(info.id):
+            return
+        try:
+            plugins.install(self.plugins_dir, archive)
+        except plugins.PluginError as e:
+            self._message("無法匯入外掛", str(e))
+            return
+        self._render_plugins()
+        self._message(f"已{label}外掛", f"「{info.name}」{info.version} 已{label}。重新啟動程式後生效。")
+
+    def _toggle_plugin(self, item: plugins.Installed) -> None:
+        try:
+            plugins.set_enabled(self.plugins_dir, item.id, not item.enabled)
+        except plugins.PluginError as e:
+            self._message("外掛", str(e))
+        self._render_plugins()
+
+    def _remove_plugin(self, item: plugins.Installed) -> None:
+        name = item.info.name if item.info else item.id
+        if self._plugin_in_use(item.id):
+            return
+        loaded = "\n已載入的部分在重新啟動程式後移除。" if item.id in self.plugin_loaded else ""
+        if not self._message("刪除外掛", f"確定刪除「{name}」？外掛檔案會直接刪除，需要時重新匯入 ZIP。{loaded}",
+                             [("刪除", True, True), ("取消", False, True)], cancel=False):
+            return
+        try:
+            plugins.remove(self.plugins_dir, item.id)
+        except plugins.PluginError as e:
+            self._message("外掛", str(e))
+        self._render_plugins()
+
+    # ---------------- 支援列表 ----------------
+    def _render_support(self) -> None:
+        page = self.pages[PAGES[2]]
+        for child in page.winfo_children():
+            child.destroy()
+        s, c = self.style, self.style.c
+        loaded, errors = self._sites()
+        inner, wheel = self._scroll_area(page, c["bg"], padx=(s.px(16), s.px(6)), pady=s.px(10))
 
         def card(title: str, tag: str, detail: str, color: str = "line") -> None:
             box = tk.Frame(inner, bg=c["panel"], highlightthickness=1, highlightbackground=c[color])
@@ -1153,7 +1347,6 @@ class App(tk.Tk):
             for widget in (box, head, body, *head.winfo_children()):
                 widget.bind("<MouseWheel>", wheel)
 
-        canvas.bind("<MouseWheel>", wheel)
         self.support_cards = []
         for site in loaded:
             tag = ("需要登入" if site.login else "不需登入") + ("・外掛" if site.plugin else "")
