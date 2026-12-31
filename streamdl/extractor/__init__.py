@@ -26,7 +26,7 @@ def _walk_and_load(package_path: str, package_name: str) -> None:
         full_name = f"{package_name}.{module_name}"
         try:
             module = importlib.import_module(full_name)
-        except Exception as e:      # 單一網站模組壞掉不影響其他網站
+        except (Exception, SystemExit) as e:      # 單一網站模組壞掉不影響其他網站
             LOAD_ERRORS[full_name] = f"{type(e).__name__}: {e}"
             continue
         if is_pkg:
@@ -50,7 +50,7 @@ def _load_external_plugins(root: Path) -> list[str]:
             module = importlib.import_module(item.name)
             _register_module(module)
             _walk_and_load(module.__path__[0], module.__name__)
-        except Exception as e:
+        except (Exception, SystemExit) as e:
             LOAD_ERRORS[item.name] = f"{type(e).__name__}: {e}"
             errors.append(f"外掛 {item.name} 載入失敗：{LOAD_ERRORS[item.name]}")
     return errors
