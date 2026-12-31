@@ -15,12 +15,35 @@ from typing import Any, Optional
 from streamdl.utils.paths import app_data_dir, documents_dir  # noqa: F401（documents_dir 供外部使用）
 
 from . import unlock
+from .tasks import DEFAULT_LIMIT, MAX_LIMIT
+from .theme import DEFAULT_THEME, THEMES
 
 CONFIG_NAME = "config.json"
 CONFIG_VERSION = 1
 
 # 不寫入設定檔的選項：密碼（安全）、網址（每次不同）
 NEVER_SAVE = {"password", "url"}
+
+
+def default_ui() -> dict[str, Any]:
+    """介面本身的設定（不屬於下載選項）"""
+    return {"theme": DEFAULT_THEME, "max_tasks": DEFAULT_LIMIT, "check_updates": True, "skip_version": ""}
+
+
+def _clean_ui(value: Any) -> dict[str, Any]:
+    """型別或範圍不對的值使用預設值"""
+    ui = default_ui()
+    if not isinstance(value, dict):
+        return ui
+    if value.get("theme") in THEMES:
+        ui["theme"] = value["theme"]
+    if type(value.get("max_tasks")) is int and 1 <= value["max_tasks"] <= MAX_LIMIT:
+        ui["max_tasks"] = value["max_tasks"]
+    if isinstance(value.get("check_updates"), bool):
+        ui["check_updates"] = value["check_updates"]
+    if isinstance(value.get("skip_version"), str):
+        ui["skip_version"] = value["skip_version"]
+    return ui
 
 
 def app_dir() -> Path:
@@ -36,6 +59,7 @@ def default_settings() -> dict[str, Any]:
         "version": CONFIG_VERSION,
         "options": {"output": str(app_dir() / "downloads")},
         "window": {},
+        "ui": default_ui(),
         "credentials": {},
         "unlocked": [],
     }
@@ -63,6 +87,7 @@ def load(path: Optional[Path] = None) -> dict[str, Any]:
     window = data.get("window")
     if isinstance(window, dict):
         settings["window"] = window
+    settings["ui"] = _clean_ui(data.get("ui"))
     settings["credentials"] = _clean_credentials(data.get("credentials"))
     if isinstance(data.get("unlocked"), list):
         settings["unlocked"] = unlock.known(data["unlocked"])
@@ -83,6 +108,7 @@ def save(settings: dict[str, Any], path: Optional[Path] = None) -> Path:
         "version": CONFIG_VERSION,
         "options": {k: v for k, v in settings.get("options", {}).items() if k not in NEVER_SAVE},
         "window": settings.get("window", {}),
+        "ui": _clean_ui(settings.get("ui")),
     }
     credentials = _clean_credentials(settings.get("credentials"))
     if credentials:
